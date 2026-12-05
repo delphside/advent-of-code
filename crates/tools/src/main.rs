@@ -49,19 +49,20 @@ impl Day {
         root().join(self.year.to_string()).join(self.dir_name())
     }
 
+    /// Where `crates/aoc` reads the input: `AOC_ROOT` moves it, as there.
     pub fn input_path(&self) -> PathBuf {
-        root()
+        std::env::var_os("AOC_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(root)
             .join("inputs")
             .join(self.year.to_string())
             .join(format!("{}.txt", self.dir_name()))
     }
 }
 
-/// The workspace root: two folders above this crate, or `AOC_ROOT`.
+/// The workspace root: two folders above this crate.
 pub fn root() -> PathBuf {
-    let root = std::env::var_os("AOC_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     root.canonicalize().unwrap_or(root)
 }
 
@@ -96,7 +97,19 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
                 &day.package(),
                 "--",
             ]);
-            cargo.args(&args[1..]);
+            // cargo runs at the root, so a relative --input path is made
+            // absolute from where the command was typed.
+            let mut day_args = args[1..].to_vec();
+            if let Some(i) = day_args.iter().position(|a| a == "--input")
+                && let Some(path) = day_args.get_mut(i + 1)
+                && !path.starts_with("--")
+            {
+                *path = std::path::absolute(&*path)
+                    .map_err(|e| format!("{path}: {e}"))?
+                    .display()
+                    .to_string();
+            }
+            cargo.args(&day_args);
             status(cargo)
         }
         "test" => {

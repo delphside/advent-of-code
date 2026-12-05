@@ -43,7 +43,7 @@ pub fn run(manifest_dir: &str, part1: Part, part2: Part) -> i32 {
         let text = match files::read(&source.path) {
             Ok(text) => text,
             Err(message) => {
-                if source.name == "input" {
+                if source.name == "input" && options.input_path.is_none() {
                     println!(
                         "  input: none yet; fetch it with ./aoc fetch {}",
                         day_number(&files)
@@ -86,7 +86,14 @@ pub fn check_input(manifest_dir: &str, part1: Part, part2: Part) {
     let files = DayFiles::from_manifest_dir(manifest_dir);
     let input = files.input();
     if !input.exists() {
-        eprintln!("skipped: no input at {}", input.display());
+        let expected = load_expected(&files).unwrap_or_else(|m| panic!("{m}"));
+        // A pass must mean the regression ran: with input answers recorded
+        // and no input, fail rather than pass silently.
+        assert!(
+            !expected.contains_key("input"),
+            "no input at {}, but answers.toml has [input] answers to check",
+            input.display()
+        );
         return;
     }
     let source = Source {
@@ -126,6 +133,11 @@ fn sources(files: &DayFiles, options: &Options) -> Vec<Source> {
                 .example
                 .is_none_or(|n| s.name == format!("example-{n}"))
         }));
+    }
+    if let Some(n) = options.example
+        && sources.is_empty()
+    {
+        println!("  example-{n}: no data/example-{n}.txt");
     }
     if options.example.is_none() {
         let path = options.input_path.clone().unwrap_or_else(|| files.input());

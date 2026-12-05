@@ -60,22 +60,23 @@ A part returns an answer with `Answer::from(x)` or `x.into()`, for any `x`
 that is `Display`.
 
 **Files are found from the day crate's `CARGO_MANIFEST_DIR`**, compiled in,
-so a day runs from any directory. `AOC_ROOT` points at another root, and
-`--input PATH` at another input.
+so a day runs from any directory. `AOC_ROOT` moves the `inputs/` folder to
+another root, and `--input PATH` points at another input file.
 
 **Tests come from `answers.toml`.** `aoc::tests!` writes two: `examples`,
 which checks every example answer, and `input`, which checks the input's
 answers. `input` is ignored by a plain `cargo test`, because a clean clone
-has no input; `./aoc test` includes it, and it skips, saying so, if the input
-is missing.
+has no input; `./aoc test` includes it. With no input it passes only if
+`answers.toml` has no `[input]` answers yet; otherwise it fails, so a pass
+always means the regression ran.
 
 ## Timing
 
 Each run times each part with the utils crate's `timer::time` and prints the
 median over `--runs N` runs (default 1). Reading the file is outside the
 timer. For finer detail, put the utils `time!` macro round any step inside a
-part, as before: it prints its own line on every run, so keep `--runs` low
-while those are in.
+part, as before, and print what it returns (`.print_duration()`). A print
+inside a part happens on every run, so keep `--runs` low while those are in.
 
 ## The utils crate
 

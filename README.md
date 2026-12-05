@@ -140,8 +140,6 @@ days' `Cargo.toml` together. `pin` changes nothing, and says why, when:
 
 - `utils/` has uncommitted or untracked files;
 - its commit has no `vX.Y.Z` tag matching the `version` in `utils/Cargo.toml`;
-  if that version's tag is on an earlier commit and is not the pin, it says how
-  to move the tag (a tag may move while it is being placed, never once pinned);
 - that tag is not on GitHub at that commit, as cargo fetches the pin from
   there (`pin` asks GitHub, so it needs the network);
 - the tag is not a later version than the pin, as when `utils/` is behind
@@ -150,6 +148,11 @@ days' `Cargo.toml` together. `pin` changes nothing, and says why, when:
   a branch off it; `pin --force` pins it anyway, and pins an earlier tag too;
 - a day names utils by hand rather than with one of the two lines above. A day
   that does not use utils is left alone.
+
+Where the version's tag is already on another commit, in `utils/` or on
+GitHub, `pin` says how to move it to this commit if it is not the pin, and to
+set the next version if it is: a tag may move while it is being placed, never
+once pinned.
 
 `Cargo.lock` is not committed: the pin is in `Cargo.toml`.
 

@@ -10,8 +10,8 @@ use std::{env, fs};
 /// ```
 ///
 /// The day's folder comes from the day crate's `CARGO_MANIFEST_DIR`, so the
-/// paths work wherever the binary is run from. `AOC_ROOT` overrides the
-/// workspace root, for an input kept elsewhere.
+/// paths work wherever the binary is run from. `AOC_ROOT` moves the
+/// `inputs/` folder to another root (`./aoc` passes it on as an absolute path).
 #[derive(Debug, Clone)]
 pub struct DayFiles {
     pub root: PathBuf,

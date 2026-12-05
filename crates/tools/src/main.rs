@@ -18,8 +18,8 @@ usage: ./aoc <command> [DAY] [options]
   test [DAY]            run the tests, the input regression included
   utils status          show the utils pin, utils/'s commit and the local days
   utils local DAY       build that day alone against the utils/ working copy
-  utils pin [--force]   pin utils/'s pushed commit and put every day back on it;
-                        --force allows a commit that does not include the pin
+  utils pin [--force]   pin the vX.Y.Z tag on utils/'s commit and put every day
+                        back on it; --force allows a tag that does not follow the pin
   help                  show this
 
   --year YEAR goes with any command; the default is AOC_YEAR, or this year.";

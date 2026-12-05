@@ -101,21 +101,27 @@ srm-utils = { git = "https://github.com/SteveStyle/utils", rev = "eca20bc..." }
 
 **Changing utils while coding a day.** `utils/` is a git submodule of
 SteveStyle/utils, a working copy inside this repository. While you code a day,
-only that day sees your utils edits; the others stay on the pin, so nothing
-else can break:
+only that day's solution sees your utils edits; the other days stay on the pin,
+so nothing else can break. (The runner's timer in `crates/aoc` stays on the pin
+too.)
 
 ```sh
-git submodule update --init   # once after cloning: fills utils/
+git submodule update --init   # once after cloning, and after a pull that moves utils
+git -C utils switch main      # the submodule starts on no branch: work on one
 ./aoc utils local 5           # day 5 now builds against utils/, edits included
 ./aoc utils status            # the pin, utils/'s commit, and which days are local
 ```
 
 `local` changes one line of the day's `Cargo.toml` to
-`srm-utils = { path = "../../utils" }`. Commit and push the day as usual; CI
-checks out the submodule.
+`srm-utils = { path = "../../utils" }`.
 
-**When the day is done.** Commit your utils changes inside `utils/` and push
-them to GitHub, then:
+**Pushing a local day.** CI builds a local day against the utils commit this
+repository records for `utils/`, not your working copy. So that CI builds what
+you built, commit and push your utils changes inside `utils/` first, then
+commit the day with `utils` (`git add utils`). Pushed without them, the day is
+built against older utils and CI may fail.
+
+**When the day is done.** With your utils changes committed and pushed:
 
 ```sh
 ./aoc utils pin               # pin utils/'s commit; every local day goes back to the pin
@@ -123,11 +129,16 @@ them to GitHub, then:
 ```
 
 Fix any day it breaks, then commit the root `Cargo.toml`, `utils` and the
-days' `Cargo.toml` together. `pin` refuses while `utils/` has uncommitted
-changes or its commit is on no branch of GitHub, as cargo fetches the pin from
-there.
+days' `Cargo.toml` together. `pin` changes nothing, and says why, when:
 
-`cargo tree -p aoc2026-day05 -i srm-utils` shows which utils a day uses.
+- `utils/` has uncommitted or untracked files;
+- its commit is on no remote branch that `utils/` knows of, as cargo fetches
+  the pin from GitHub (after pushing from another clone, run
+  `git -C utils fetch`);
+- its commit does not include the current pin, as after a pull that moved the
+  pin without `git submodule update`; `pin --force` moves the pin anyway;
+- a day names utils by hand rather than with one of the two lines above.
+
 `Cargo.lock` is not committed: the pin is in `Cargo.toml`.
 
 ## Fetching inputs

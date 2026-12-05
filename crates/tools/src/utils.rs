@@ -191,6 +191,19 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
     let tags = head_tags(root)?;
     let tag = package.tag();
     if tags.is_empty() {
+        let taken = format!("refs/tags/{tag}");
+        if known(root, &taken) {
+            let at = git(root, &["rev-parse", &format!("{taken}^{{commit}}")])?;
+            return Err(format!(
+                "utils/ commit {} has no vX.Y.Z tag, and {tag}, the version in \
+                 utils/Cargo.toml, is already the tag of commit {}. Set the next version \
+                 in utils/Cargo.toml, commit, then tag and push it. (Only if nothing has \
+                 pinned {tag}: git -C utils tag -f -a {tag} -m {tag} && git -C utils push \
+                 --force origin {tag} moves it here.)",
+                short(&head),
+                short(&at)
+            ));
+        }
         return Err(format!(
             "utils/ commit {} has no vX.Y.Z tag. Set the version in utils/Cargo.toml if \
              it has not moved since the last tag, commit, then: git -C utils tag -a {tag} \
@@ -789,6 +802,20 @@ mod tests {
         git_in(&s.utils(), &["push", "-q", "origin", "v0.2.0"]);
         pin_at(&s.root, false).unwrap();
         assert_eq!(s.pin(), tag("v0.2.0"));
+    }
+
+    #[test]
+    fn pin_says_when_the_version_is_already_tagged_on_another_commit() {
+        let s = Scratch::new("taken");
+        s.release("0.2.0");
+        s.commit("0.2.0");
+        let error = pin_at(&s.root, false).unwrap_err();
+        assert!(
+            error.contains("v0.2.0, the version in utils/Cargo.toml, is already the tag"),
+            "{error}"
+        );
+        assert!(error.contains("next version"), "{error}");
+        assert_eq!(s.pin(), tag("v0.1.0"));
     }
 
     #[test]

@@ -194,12 +194,22 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
         let taken = format!("refs/tags/{tag}");
         if known(root, &taken) {
             let at = git(root, &["rev-parse", &format!("{taken}^{{commit}}")])?;
+            let pinned = read_pin(&read(&root.join("Cargo.toml"))?)? == Pin::Tag(tag.clone());
+            // A tag may move while it is still being placed, never once pinned.
+            let advice = if pinned {
+                format!(
+                    "{tag} is the pin, so it stays: set the next version in \
+                     utils/Cargo.toml, commit, then tag and push it"
+                )
+            } else {
+                format!(
+                    "Nothing here pins {tag}, so move it to this commit: git -C utils \
+                     tag -f -a {tag} -m {tag} && git -C utils push --force origin {tag}"
+                )
+            };
             return Err(format!(
                 "utils/ commit {} has no vX.Y.Z tag, and {tag}, the version in \
-                 utils/Cargo.toml, is already the tag of commit {}. Set the next version \
-                 in utils/Cargo.toml, commit, then tag and push it. (Only if nothing has \
-                 pinned {tag}: git -C utils tag -f -a {tag} -m {tag} && git -C utils push \
-                 --force origin {tag} moves it here.)",
+                 utils/Cargo.toml, is the tag of commit {}. {advice}",
                 short(&head),
                 short(&at)
             ));
@@ -805,17 +815,21 @@ mod tests {
     }
 
     #[test]
-    fn pin_says_when_the_version_is_already_tagged_on_another_commit() {
+    fn pin_says_to_move_a_version_tag_still_being_placed_but_never_the_pin() {
         let s = Scratch::new("taken");
         s.release("0.2.0");
         s.commit("0.2.0");
         let error = pin_at(&s.root, false).unwrap_err();
-        assert!(
-            error.contains("v0.2.0, the version in utils/Cargo.toml, is already the tag"),
-            "{error}"
-        );
-        assert!(error.contains("next version"), "{error}");
-        assert_eq!(s.pin(), tag("v0.1.0"));
+        assert!(error.contains("is the tag of commit"), "{error}");
+        assert!(error.contains("tag -f -a v0.2.0"), "{error}");
+        git_in(&s.utils(), &["tag", "-f", "-a", "v0.2.0", "-m", "v0.2.0"]);
+        git_in(&s.utils(), &["push", "-q", "--force", "origin", "v0.2.0"]);
+        pin_at(&s.root, false).unwrap();
+        assert_eq!(s.pin(), tag("v0.2.0"));
+        s.commit("0.2.0");
+        let error = pin_at(&s.root, false).unwrap_err();
+        assert!(error.contains("v0.2.0 is the pin, so it stays"), "{error}");
+        assert!(!error.contains("tag -f"), "{error}");
     }
 
     #[test]

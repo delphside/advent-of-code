@@ -18,7 +18,8 @@ usage: ./aoc <command> [DAY] [options]
   test [DAY]            run the tests, the input regression included
   utils status          show the utils pin, utils/'s commit and the local days
   utils local DAY       build that day alone against the utils/ working copy
-  utils pin             pin utils/'s pushed commit and put every day back on it
+  utils pin [--force]   pin utils/'s pushed commit and put every day back on it;
+                        --force allows a commit that does not include the pin
   help                  show this
 
   --year YEAR goes with any command; the default is AOC_YEAR, or this year.";
@@ -133,16 +134,23 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
             status(cargo)
         }
         "utils" => {
-            let sub = args.first().map(String::as_str);
-            let expected = if sub == Some("local") { 2 } else { 1 };
+            let force = take_flag(&mut args, "--force");
+            let usage = || format!("utils needs status, local DAY or pin [--force]\n{USAGE}");
+            let (sub, expected) = match args.first().map(String::as_str) {
+                Some("local") => ("local", 2),
+                Some(sub @ ("status" | "pin")) => (sub, 1),
+                _ => return Err(usage()),
+            };
             if args.len() > expected {
                 return Err(format!("unexpected {}", args[expected]));
             }
+            if force && sub != "pin" {
+                return Err("--force goes only with pin".into());
+            }
             match sub {
-                Some("status") => utils::status()?,
-                Some("local") => utils::local(&parse_day(year, args.get(1))?)?,
-                Some("pin") => utils::pin()?,
-                _ => return Err(format!("utils needs status, local DAY or pin\n{USAGE}")),
+                "status" => utils::status()?,
+                "local" => utils::local(&parse_day(year, args.get(1))?)?,
+                _ => utils::pin(force)?,
             }
             Ok(ExitCode::SUCCESS)
         }

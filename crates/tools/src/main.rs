@@ -51,13 +51,18 @@ impl Day {
 
     /// Where `crates/aoc` reads the input: `AOC_ROOT` moves it, as there.
     pub fn input_path(&self) -> PathBuf {
-        std::env::var_os("AOC_ROOT")
-            .map(PathBuf::from)
+        aoc_root()
             .unwrap_or_else(root)
             .join("inputs")
             .join(self.year.to_string())
             .join(format!("{}.txt", self.dir_name()))
     }
+}
+
+/// `AOC_ROOT`, made absolute from where the command was typed, so the
+/// command and the day binaries it starts agree on it.
+pub fn aoc_root() -> Option<PathBuf> {
+    std::env::var_os("AOC_ROOT").map(|r| std::path::absolute(&r).unwrap_or(PathBuf::from(r)))
 }
 
 /// The workspace root: two folders above this crate.
@@ -133,6 +138,9 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
 
 fn status(mut command: Command) -> Result<ExitCode, String> {
     command.current_dir(root());
+    if let Some(aoc_root) = aoc_root() {
+        command.env("AOC_ROOT", aoc_root);
+    }
     let status = command
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;

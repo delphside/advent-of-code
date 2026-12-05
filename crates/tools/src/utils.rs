@@ -191,27 +191,20 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
     let tags = head_tags(root)?;
     let tag = package.tag();
     if tags.is_empty() {
-        let taken = format!("refs/tags/{tag}");
-        if known(root, &taken) {
-            let at = git(root, &["rev-parse", &format!("{taken}^{{commit}}")])?;
-            let pinned = read_pin(&read(&root.join("Cargo.toml"))?)? == Pin::Tag(tag.clone());
-            // A tag may move while it is still being placed, never once pinned.
-            let advice = if pinned {
-                format!(
-                    "{tag} is the pin, so it stays: set the next version in \
-                     utils/Cargo.toml, commit, then tag and push it"
-                )
-            } else {
-                format!(
-                    "Nothing here pins {tag}, so move it to this commit: git -C utils \
-                     tag -f -a {tag} -m {tag} && git -C utils push --force origin {tag}"
-                )
-            };
+        // The version's tag may be on another commit, here or only on the remote.
+        let local = format!("refs/tags/{tag}");
+        let elsewhere = if known(root, &local) {
+            Some(git(root, &["rev-parse", &format!("{local}^{{commit}}")])?)
+        } else {
+            remote_tag(root, &tag)?
+        };
+        if let Some(at) = elsewhere {
             return Err(format!(
                 "utils/ commit {} has no vX.Y.Z tag, and {tag}, the version in \
-                 utils/Cargo.toml, is the tag of commit {}. {advice}",
+                 utils/Cargo.toml, is the tag of commit {}. {}",
                 short(&head),
-                short(&at)
+                short(&at),
+                taken_advice(root, &tag)?
             ));
         }
         return Err(format!(
@@ -236,10 +229,10 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
         Some(commit) if commit == head => {}
         Some(commit) => {
             return Err(format!(
-                "the remote's {tag} is on commit {}, not utils/'s {}: \
-                 a version is tagged once, so set the next one in utils/Cargo.toml",
+                "the remote's {tag} is on commit {}, not utils/'s {}. {}",
                 short(&commit),
-                short(&head)
+                short(&head),
+                taken_advice(root, &tag)?
             ));
         }
         None => {
@@ -310,6 +303,24 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
          and the days' Cargo.toml together"
     );
     Ok(())
+}
+
+/// What to do when the version's tag is on another commit. A tag may move
+/// while it is still being placed, never once pinned.
+fn taken_advice(root: &Path, tag: &str) -> Result<String, String> {
+    if read_pin(&read(&root.join("Cargo.toml"))?)? == Pin::Tag(tag.to_string()) {
+        Ok(format!(
+            "{tag} is the pin, so it stays: set the next version in utils/Cargo.toml, \
+             commit, then: git -C utils tag -a vX.Y.Z -m vX.Y.Z && git -C utils push \
+             origin HEAD:main vX.Y.Z"
+        ))
+    } else {
+        Ok(format!(
+            "Nothing here pins {tag}, so move it to this commit: git -C utils push \
+             origin HEAD:main && git -C utils tag -f -a {tag} -m {tag} && git -C utils \
+             push --force origin {tag}"
+        ))
+    }
 }
 
 fn edited_by_hand(root: &Path, dirs: &[PathBuf]) -> String {
@@ -830,6 +841,21 @@ mod tests {
         let error = pin_at(&s.root, false).unwrap_err();
         assert!(error.contains("v0.2.0 is the pin, so it stays"), "{error}");
         assert!(!error.contains("tag -f"), "{error}");
+    }
+
+    #[test]
+    fn pin_finds_a_version_tag_that_is_only_on_the_remote() {
+        let s = Scratch::new("remote-only");
+        s.release("0.2.0");
+        let at = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        git_in(&s.utils(), &["tag", "-d", "v0.2.0"]);
+        s.commit("0.2.0");
+        let error = pin_at(&s.root, false).unwrap_err();
+        assert!(
+            error.contains(&format!("is the tag of commit {}", short(&at))),
+            "{error}"
+        );
+        assert!(error.contains("tag -f -a v0.2.0"), "{error}");
     }
 
     #[test]

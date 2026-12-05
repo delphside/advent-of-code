@@ -91,13 +91,17 @@ Solutions and the runner use Stephen's utils crate, package `srm-utils`
 | `crates/aoc/src/runner.rs` | `srm_utils::timer::time` | times each part over `--runs` runs and reports the median |
 | each day's `Cargo.toml` | `srm-utils.workspace = true`, or the `utils/` path while the day is local | so a solution can use anything in it, such as `time!`, `grid` or `pos` |
 
-**The pin.** The root `Cargo.toml` names one commit of utils, and every day
-uses it through `srm-utils.workspace = true`:
+**The pin.** The root `Cargo.toml` names one release of utils, a semver tag,
+and every day uses it through `srm-utils.workspace = true`:
 
 ```toml
 [workspace.dependencies]
-srm-utils = { git = "https://github.com/SteveStyle/utils", rev = "eca20bc..." }
+srm-utils = { git = "https://github.com/SteveStyle/utils", tag = "v0.2.3" }
 ```
+
+A tag never moves, so a pinned day always builds against the same code, and
+the tags show the order of utils releases. (Until the first `./aoc utils pin`,
+the pin is a commit, `rev = "eca20bc..."`.)
 
 **Changing utils while coding a day.** `utils/` is a git submodule of
 SteveStyle/utils, a working copy inside this repository. While you code a day,
@@ -121,10 +125,13 @@ you built, commit and push your utils changes inside `utils/` first, then
 commit the day with `utils` (`git add utils`). Pushed without them, the day is
 built against older utils and CI may fail.
 
-**When the day is done.** With your utils changes committed and pushed:
+**When the day is done.** Make a utils release: set its `version` in
+`utils/Cargo.toml`, commit, tag the commit with the same version, and push:
 
 ```sh
-./aoc utils pin               # pin utils/'s commit; every local day goes back to the pin
+git -C utils tag -a v0.2.4 -m v0.2.4
+git -C utils push origin main v0.2.4
+./aoc utils pin               # pin v0.2.4; every local day goes back to the pin
 ./aoc test                    # every day against the new utils
 ```
 
@@ -132,12 +139,15 @@ Fix any day it breaks, then commit the root `Cargo.toml`, `utils` and the
 days' `Cargo.toml` together. `pin` changes nothing, and says why, when:
 
 - `utils/` has uncommitted or untracked files;
-- its commit is on no remote branch that `utils/` knows of, as cargo fetches
-  the pin from GitHub (after pushing from another clone, run
-  `git -C utils fetch`);
-- its commit does not include the current pin, as after a pull that moved the
-  pin without `git submodule update`; `pin --force` moves the pin anyway;
-- a day names utils by hand rather than with one of the two lines above.
+- its commit has no `vX.Y.Z` tag, or the tag differs from the `version` in
+  `utils/Cargo.toml`;
+- the tag is not on GitHub at that commit, as cargo fetches the pin from there
+  (`pin` asks GitHub, so it needs the network);
+- the tag is not a later version than the pin, or its commit does not include
+  the pinned one, as after a pull that moved the pin without
+  `git submodule update`; `pin --force` pins it anyway;
+- a day names utils by hand rather than with one of the two lines above. A day
+  that does not use utils is left alone.
 
 `Cargo.lock` is not committed: the pin is in `Cargo.toml`.
 

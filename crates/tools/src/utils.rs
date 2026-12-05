@@ -1,9 +1,10 @@
 //! `./aoc utils`: which utils each day builds against (README.md, "The utils
 //! crate").
 //!
-//! Every day uses the pinned commit in the root `Cargo.toml` unless it has been
-//! switched to the `utils/` submodule's working copy with `local`. `pin` moves
-//! the pin to the submodule's commit and switches every day back.
+//! Every day uses the utils release pinned in the root `Cargo.toml`, a semver
+//! tag such as `v0.2.4`, unless it has been switched to the `utils/`
+//! submodule's working copy with `local`. `pin` moves the pin to the tag on the
+//! submodule's commit and switches every day back.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,8 @@ const LOCAL: &str = r#"srm-utils = { path = "../../utils" }"#;
 enum Uses {
     Pin,
     Local,
+    /// The day does not use utils.
+    None,
     /// Anything other than exactly one of the two lines above: edited by hand.
     Other,
 }
@@ -31,28 +34,79 @@ fn uses(manifest: &str) -> Uses {
         .map(str::trim)
         .filter(|line| !line.starts_with('#') && line.contains("srm-utils"));
     match (lines.next(), lines.next()) {
+        (None, _) => Uses::None,
         (Some(PINNED), None) => Uses::Pin,
         (Some(LOCAL), None) => Uses::Local,
         _ => Uses::Other,
     }
 }
 
+/// A `vMAJOR.MINOR.PATCH` tag, ordered by its numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Version(u64, u64, u64);
+
+impl Version {
+    fn parse(text: &str) -> Option<Version> {
+        let mut parts = text.split('.').map(|p| p.parse::<u64>().ok());
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(Some(a)), Some(Some(b)), Some(Some(c)), None) => Some(Version(a, b, c)),
+            _ => None,
+        }
+    }
+
+    fn from_tag(tag: &str) -> Option<Version> {
+        Version::parse(tag.strip_prefix('v')?)
+    }
+
+    fn tag(self) -> String {
+        format!("v{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// What the root `Cargo.toml` pins utils to.
+#[derive(Debug, PartialEq)]
+enum Pin {
+    Tag(String),
+    Rev(String),
+}
+
+impl Pin {
+    /// What git can resolve to the pinned commit.
+    fn git_name(&self) -> String {
+        match self {
+            Pin::Tag(tag) => format!("refs/tags/{tag}"),
+            Pin::Rev(rev) => rev.clone(),
+        }
+    }
+
+    fn shown(&self) -> String {
+        match self {
+            Pin::Tag(tag) => tag.clone(),
+            Pin::Rev(rev) => format!("commit {}", short(rev)),
+        }
+    }
+}
+
 /// Shows the pin, the submodule's commit and the days not on the pin.
 pub fn status() -> Result<(), String> {
     let root = root();
-    let pin = pinned_rev(&read(&root.join("Cargo.toml"))?)?;
-    println!("pin:     {pin}");
+    let pin = read_pin(&read(&root.join("Cargo.toml"))?)?;
+    println!("pin:     {}", pin.shown());
     match submodule_head(&root) {
         Ok(head) => {
             let mut notes = Vec::new();
+            if let Some(version) = head_tag(&root)? {
+                notes.push(version.tag());
+            }
             if submodule_dirty(&root)? {
                 notes.push("uncommitted or untracked files".to_string());
             }
-            if let Some(link) = gitlink(&root)
+            if let Some(link) = recorded(&root)
                 && link != head
             {
                 notes.push(format!(
-                    "the repository records {}: `git submodule update` returns to it",
+                    "the repository records {}; commit `utils` with a local day so CI \
+                     builds this one",
                     short(&link)
                 ));
             }
@@ -61,7 +115,7 @@ pub fn status() -> Result<(), String> {
             } else {
                 format!(" ({})", notes.join("; "))
             };
-            println!("utils/:  {head}{notes}");
+            println!("utils/:  {}{notes}", short(&head));
         }
         Err(e) => println!("utils/:  {e}"),
     }
@@ -107,7 +161,7 @@ fn switch_local(root: &Path, day_dir: &Path, number: u32) -> Result<(), String> 
     let text = read(&manifest)?;
     match uses(&text) {
         Uses::Local => println!("{} already uses utils/", shown(root, day_dir)),
-        Uses::Other => return Err(edited_by_hand(root, &[day_dir.to_path_buf()])),
+        Uses::None | Uses::Other => return Err(edited_by_hand(root, &[day_dir.to_path_buf()])),
         Uses::Pin => {
             write(&manifest, &switch(&text, PINNED, LOCAL))?;
             println!(
@@ -119,8 +173,8 @@ fn switch_local(root: &Path, day_dir: &Path, number: u32) -> Result<(), String> 
     Ok(())
 }
 
-/// Moves the pin to the submodule's commit and switches every day back to it.
-/// `force` allows a commit that is not a descendant of the current pin.
+/// Moves the pin to the semver tag on the submodule's commit and switches
+/// every day back to it. `force` allows a tag that does not follow the pin.
 pub fn pin(force: bool) -> Result<(), String> {
     pin_at(&root(), force)
 }
@@ -132,25 +186,55 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
             "utils/ has uncommitted or untracked files: commit them and push, then pin".into(),
         );
     }
-    // Cargo fetches the pin from GitHub, so the commit must be there.
-    if !submodule_pushed(root)? {
+    let package = package_version(&read(&root.join("utils/Cargo.toml"))?)?;
+    let Some(version) = head_tag(root)? else {
         return Err(format!(
-            "utils/ commit {} is on no remote branch that utils/ knows of: push it \
-             (or `git -C utils fetch` if it was pushed from elsewhere), then pin",
+            "utils/ commit {} has no vX.Y.Z tag. Set the version in utils/Cargo.toml if \
+             it has not moved since the last tag, commit, then: git -C utils tag {} && \
+             git -C utils push origin main {}",
+            short(&head),
+            package.tag(),
+            package.tag()
+        ));
+    };
+    let tag = version.tag();
+    if version != package {
+        return Err(format!(
+            "utils/ commit {} is tagged {tag}, but utils/Cargo.toml says version {}.{}.{}",
+            short(&head),
+            package.0,
+            package.1,
+            package.2
+        ));
+    }
+    // Cargo fetches the pin from GitHub, so the tag must be there.
+    if !tag_pushed(root, &tag, &head)? {
+        return Err(format!(
+            "tag {tag} is not on utils/'s remote at commit {}: git -C utils push origin {tag}",
             short(&head)
         ));
     }
     let manifest = root.join("Cargo.toml");
     let text = read(&manifest)?;
-    let old = pinned_rev(&text)?;
-    if old != head && !force && !descends(root, &old)? {
-        return Err(format!(
-            "utils/ is on {}, which does not include the pin {}: run \
-             `git submodule update` after a pull, or `./aoc utils pin --force` to move \
-             the pin there anyway",
-            short(&head),
-            short(&old)
-        ));
+    let old = read_pin(&text)?;
+    let same = old == Pin::Tag(tag.clone());
+    if !same && !force {
+        if let Pin::Tag(old_tag) = &old
+            && Version::from_tag(old_tag).is_none_or(|old| old >= version)
+        {
+            return Err(format!(
+                "{tag} does not follow the pin {old_tag}: tag a later version, or \
+                 `./aoc utils pin --force` to pin {tag} anyway"
+            ));
+        }
+        if !descends(root, &old.git_name()) {
+            return Err(format!(
+                "utils/ is on {tag}, which does not include the pin {}: after a pull, \
+                 run `git submodule update`; or `./aoc utils pin --force` to pin {tag} \
+                 anyway",
+                old.shown()
+            ));
+        }
     }
     // Check every day before changing anything.
     let days = days(root)?;
@@ -162,8 +246,8 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
     if !other.is_empty() {
         return Err(edited_by_hand(root, &other));
     }
-    if old != head {
-        write(&manifest, &set_rev(&text, &head)?)?;
+    if !same {
+        write(&manifest, &set_pin(&text, &tag)?)?;
     }
     let mut switched = Vec::new();
     for (dir, uses) in &days {
@@ -173,10 +257,10 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
             switched.push(shown(root, dir));
         }
     }
-    if old == head {
-        println!("pin:     already {}", short(&head));
+    if same {
+        println!("pin:     already {tag}");
     } else {
-        println!("pin:     {} -> {}", short(&old), short(&head));
+        println!("pin:     {} -> {tag}", old.shown());
     }
     if !switched.is_empty() {
         println!("back on the pin: {}", switched.join(", "));
@@ -212,32 +296,63 @@ fn switch(manifest: &str, from: &str, to: &str) -> String {
         .collect()
 }
 
-/// The `srm-utils` line in the root `Cargo.toml`, and the `rev = "..."` in it.
-fn rev_span(manifest: &str) -> Result<(usize, usize), String> {
+/// Where the `tag = "..."` or `rev = "..."` of the root `Cargo.toml`'s
+/// `srm-utils` line is: the span of `key = "value"`, and the value.
+fn pin_span(manifest: &str) -> Result<(usize, usize, Pin), String> {
     let mut offset = 0;
     for line in manifest.split_inclusive('\n') {
-        if line.trim_start().starts_with("srm-utils =")
-            && let Some(start) = line.find("rev = \"")
-        {
-            let start = start + "rev = \"".len();
-            let len = line[start..]
-                .find('"')
-                .ok_or("the srm-utils rev in Cargo.toml has no closing quote")?;
-            return Ok((offset + start, offset + start + len));
+        if line.trim_start().starts_with("srm-utils =") {
+            for key in ["tag", "rev"] {
+                let open = format!("{key} = \"");
+                if let Some(start) = line.find(&open) {
+                    let value_start = start + open.len();
+                    let len = line[value_start..]
+                        .find('"')
+                        .ok_or("the srm-utils pin in Cargo.toml has no closing quote")?;
+                    let value = line[value_start..value_start + len].to_string();
+                    let pin = if key == "tag" {
+                        Pin::Tag(value)
+                    } else {
+                        Pin::Rev(value)
+                    };
+                    return Ok((offset + start, offset + value_start + len + 1, pin));
+                }
+            }
         }
         offset += line.len();
     }
-    Err("no `srm-utils = { ..., rev = \"...\" }` line in the root Cargo.toml".into())
+    Err("no `srm-utils = { ..., tag = \"...\" }` line in the root Cargo.toml".into())
 }
 
-fn pinned_rev(manifest: &str) -> Result<String, String> {
-    let (start, end) = rev_span(manifest)?;
-    Ok(manifest[start..end].to_string())
+fn read_pin(manifest: &str) -> Result<Pin, String> {
+    Ok(pin_span(manifest)?.2)
 }
 
-fn set_rev(manifest: &str, rev: &str) -> Result<String, String> {
-    let (start, end) = rev_span(manifest)?;
-    Ok(format!("{}{rev}{}", &manifest[..start], &manifest[end..]))
+fn set_pin(manifest: &str, tag: &str) -> Result<String, String> {
+    let (start, end, _) = pin_span(manifest)?;
+    Ok(format!(
+        "{}tag = \"{tag}\"{}",
+        &manifest[..start],
+        &manifest[end..]
+    ))
+}
+
+/// The `version` in a crate's `[package]` table.
+fn package_version(manifest: &str) -> Result<Version, String> {
+    let mut in_package = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+        } else if in_package
+            && let Some(value) = line.strip_prefix("version")
+            && let Some(value) = value.trim_start().strip_prefix('=')
+        {
+            let value = value.trim().trim_matches('"');
+            return Version::parse(value)
+                .ok_or(format!("utils/Cargo.toml has version {value}, not X.Y.Z"));
+        }
+    }
+    Err("utils/Cargo.toml has no [package] version".into())
 }
 
 /// Every day crate, `<root>/20*/day*`, in path order, with how it uses utils.
@@ -285,30 +400,52 @@ fn submodule_dirty(root: &Path) -> Result<bool, String> {
     Ok(!git(root, &["status", "--porcelain"])?.is_empty())
 }
 
-/// Whether a remote-tracking branch holds the commit, as of the last fetch.
-fn submodule_pushed(root: &Path) -> Result<bool, String> {
-    Ok(!git(root, &["branch", "--remotes", "--contains", "HEAD"])?.is_empty())
+/// The highest `vX.Y.Z` tag on utils/'s commit, if any.
+fn head_tag(root: &Path) -> Result<Option<Version>, String> {
+    Ok(git(root, &["tag", "--points-at", "HEAD"])?
+        .lines()
+        .filter_map(Version::from_tag)
+        .max())
 }
 
-/// Whether utils/'s commit includes `rev`. A rev utils/ has never fetched
-/// cannot be shown to be included, so it counts as not.
-fn descends(root: &Path, rev: &str) -> Result<bool, String> {
-    let status = Command::new("git")
+/// Whether utils/'s remote has `tag`, on commit `head`. Asks the remote.
+fn tag_pushed(root: &Path, tag: &str, head: &str) -> Result<bool, String> {
+    let listed = git(
+        root,
+        &[
+            "ls-remote",
+            "--tags",
+            "origin",
+            &format!("refs/tags/{tag}*"),
+        ],
+    )?;
+    // An annotated tag is listed twice; its `^{}` line is the commit.
+    let commit = |suffix: &str| {
+        listed.lines().find_map(|line| {
+            let (sha, name) = line.split_once('\t')?;
+            (name == format!("refs/tags/{tag}{suffix}")).then_some(sha)
+        })
+    };
+    Ok(commit("^{}").or(commit("")) == Some(head))
+}
+
+/// Whether utils/'s commit includes the pinned one. A pin utils/ has never
+/// fetched cannot be shown to be included, so it counts as not.
+fn descends(root: &Path, pinned: &str) -> bool {
+    Command::new("git")
         .arg("-C")
         .arg(root.join("utils"))
-        .args(["merge-base", "--is-ancestor", rev, "HEAD"])
+        .args(["merge-base", "--is-ancestor", pinned, "HEAD"])
         .output()
-        .map_err(|e| format!("cannot run git: {e}"))?
-        .status;
-    Ok(status.success())
+        .is_ok_and(|out| out.status.success())
 }
 
-/// The commit the repository records for utils/, if any.
-fn gitlink(root: &Path) -> Option<String> {
+/// The commit the repository's index records for utils/, if any.
+fn recorded(root: &Path) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["rev-parse", "HEAD:utils"])
+        .args(["rev-parse", ":utils"])
         .output()
         .ok()?;
     out.status
@@ -358,9 +495,9 @@ mod tests {
 
     const DAY: &str = "[package]\nname = \"aoc2026-day05\"\n\n[dependencies]\naoc.workspace = true\nsrm-utils.workspace = true\n";
 
-    fn root_manifest(rev: &str) -> String {
+    fn root_manifest(pin: &str) -> String {
         format!(
-            "[workspace.dependencies]\n# srm-utils = comment, rev = \"nope\"\nsrm-utils = {{ git = \"https://github.com/SteveStyle/utils\", rev = \"{rev}\" }}\n"
+            "[workspace.dependencies]\n# srm-utils = comment, rev = \"nope\"\nsrm-utils = {{ git = \"https://github.com/SteveStyle/utils\", {pin} }}\n"
         )
     }
 
@@ -393,25 +530,39 @@ mod tests {
             assert_eq!(uses(&DAY.replace(PINNED, line)), Uses::Other, "{line}");
         }
         assert_eq!(uses(&format!("{DAY}{PINNED}\n")), Uses::Other);
-        assert_eq!(uses(&DAY.replace(PINNED, "")), Uses::Other);
+        assert_eq!(uses(&DAY.replace(PINNED, "")), Uses::None);
         assert_eq!(uses(&format!("{DAY}# srm-utils notes\n")), Uses::Pin);
     }
 
     #[test]
-    fn the_pin_is_read_and_moved_on_the_srm_utils_line_only() {
-        let manifest = root_manifest("aaaa111");
-        assert_eq!(pinned_rev(&manifest).unwrap(), "aaaa111");
-        let moved = set_rev(&manifest, "bbbb222").unwrap();
-        assert_eq!(moved, root_manifest("bbbb222"));
-        assert!(pinned_rev("[workspace]\nsrm-utils = { path = \"x\" }\n").is_err());
+    fn the_pin_is_read_as_a_tag_or_a_rev_and_set_as_a_tag() {
+        let by_rev = root_manifest("rev = \"aaaa111\"");
+        assert_eq!(read_pin(&by_rev).unwrap(), Pin::Rev("aaaa111".into()));
+        let by_tag = set_pin(&by_rev, "v0.2.4").unwrap();
+        assert_eq!(by_tag, root_manifest("tag = \"v0.2.4\""));
+        assert_eq!(read_pin(&by_tag).unwrap(), Pin::Tag("v0.2.4".into()));
+        let again = set_pin(&by_tag, "v0.3.0").unwrap();
+        assert_eq!(again, root_manifest("tag = \"v0.3.0\""));
+        assert!(read_pin("[workspace]\nsrm-utils = { path = \"x\" }\n").is_err());
     }
 
-    /// A workspace in a temporary folder: a root Cargo.toml pinned at utils/'s
-    /// first commit, day01 and day02, and utils/ as a git repository whose
-    /// first commit is pushed to a bare "remote".
+    #[test]
+    fn versions_parse_and_order_by_number() {
+        assert_eq!(Version::from_tag("v0.10.2"), Some(Version(0, 10, 2)));
+        assert!(Version(0, 10, 0) > Version(0, 9, 9));
+        for bad in ["0.2.4", "v0.2", "v0.2.4.1", "v0.2.x", "release"] {
+            assert_eq!(Version::from_tag(bad), None, "{bad}");
+        }
+        let manifest = "[package]\nname = \"srm-utils\"\nversion = \"0.2.4\"\n\n[dependencies]\nversion = \"9.9.9\"\n";
+        assert_eq!(package_version(manifest).unwrap(), Version(0, 2, 4));
+        assert!(package_version("[package]\nname = \"x\"\n").is_err());
+    }
+
+    /// A workspace in a temporary folder: day01 and day02 on the pin, and
+    /// utils/ as a git repository with a bare "remote", whose first commit is
+    /// version 0.1.0, tagged v0.1.0, pushed and pinned.
     struct Scratch {
         root: PathBuf,
-        first: String,
     }
 
     impl Scratch {
@@ -422,22 +573,42 @@ mod tests {
             let remote = root.join("remote.git");
             fs::create_dir_all(root.join("utils")).unwrap();
             git_in(&root, &["init", "-q", "--bare", remote.to_str().unwrap()]);
-            let utils = root.join("utils");
-            git_in(&utils, &["init", "-q"]);
-            fs::write(utils.join("Cargo.toml"), "[package]\n").unwrap();
-            let first = commit(&utils, "first");
+            let s = Scratch { root };
+            git_in(&s.utils(), &["init", "-q"]);
             git_in(
-                &utils,
+                &s.utils(),
                 &["remote", "add", "origin", remote.to_str().unwrap()],
             );
-            git_in(&utils, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-            git_in(&utils, &["fetch", "-q", "origin"]);
-            fs::write(root.join("Cargo.toml"), root_manifest(&first)).unwrap();
+            s.release("0.1.0");
+            fs::write(s.root.join("Cargo.toml"), root_manifest("tag = \"v0.1.0\"")).unwrap();
             for day in ["2026/day01", "2026/day02"] {
-                fs::create_dir_all(root.join(day)).unwrap();
-                fs::write(root.join(day).join("Cargo.toml"), DAY).unwrap();
+                fs::create_dir_all(s.root.join(day)).unwrap();
+                fs::write(s.root.join(day).join("Cargo.toml"), DAY).unwrap();
             }
-            Scratch { root, first }
+            s
+        }
+
+        /// Commits utils at `version`, with no tag.
+        fn commit(&self, version: &str) {
+            fs::write(
+                self.utils().join("Cargo.toml"),
+                format!("[package]\nname = \"srm-utils\"\nversion = \"{version}\"\n"),
+            )
+            .unwrap();
+            fs::write(self.utils().join("change.txt"), version).unwrap();
+            git_in(&self.utils(), &["add", "-A"]);
+            git_in(
+                &self.utils(),
+                &["commit", "-q", "--allow-empty", "-m", version],
+            );
+        }
+
+        /// Commits utils at `version`, tags it and pushes the tag.
+        fn release(&self, version: &str) {
+            self.commit(version);
+            let tag = format!("v{version}");
+            git_in(&self.utils(), &["tag", "-a", "-m", &tag, &tag]);
+            git_in(&self.utils(), &["push", "-q", "origin", &tag]);
         }
 
         fn day(&self, n: u32) -> PathBuf {
@@ -448,8 +619,8 @@ mod tests {
             uses(&read(&self.day(n).join("Cargo.toml")).unwrap())
         }
 
-        fn pin(&self) -> String {
-            pinned_rev(&read(&self.root.join("Cargo.toml")).unwrap()).unwrap()
+        fn pin(&self) -> Pin {
+            read_pin(&read(&self.root.join("Cargo.toml")).unwrap()).unwrap()
         }
 
         fn utils(&self) -> PathBuf {
@@ -468,6 +639,7 @@ mod tests {
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();
@@ -475,62 +647,102 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    fn commit(dir: &Path, message: &str) -> String {
-        fs::write(dir.join("change.txt"), message).unwrap();
-        git_in(dir, &["add", "-A"]);
-        git_in(dir, &["commit", "-q", "-m", message]);
-        git_in(dir, &["rev-parse", "HEAD"])
+    fn tag(name: &str) -> Pin {
+        Pin::Tag(name.into())
     }
 
     #[test]
     fn local_then_pin_moves_the_pin_and_puts_every_local_day_back() {
         let s = Scratch::new("pin");
+        fs::create_dir_all(s.root.join("2026/day03")).unwrap();
+        fs::write(s.root.join("2026/day03/Cargo.toml"), "[package]\n").unwrap();
         switch_local(&s.root, &s.day(1), 1).unwrap();
         switch_local(&s.root, &s.day(1), 1).unwrap();
         assert_eq!((s.uses(1), s.uses(2)), (Uses::Local, Uses::Pin));
-        let second = commit(&s.utils(), "second");
-        git_in(
-            &s.utils(),
-            &["push", "-q", "origin", "HEAD:refs/heads/main"],
+        s.release("0.2.0");
+        pin_at(&s.root, false).unwrap();
+        assert_eq!(s.pin(), tag("v0.2.0"));
+        assert_eq!(
+            (s.uses(1), s.uses(2), s.uses(3)),
+            (Uses::Pin, Uses::Pin, Uses::None)
         );
         pin_at(&s.root, false).unwrap();
-        assert_eq!(s.pin(), second);
-        assert_eq!((s.uses(1), s.uses(2)), (Uses::Pin, Uses::Pin));
-        pin_at(&s.root, false).unwrap();
-        assert_eq!(s.pin(), second);
+        assert_eq!(s.pin(), tag("v0.2.0"));
     }
 
     #[test]
-    fn pin_refuses_uncommitted_untracked_and_unpushed_work() {
+    fn pin_moves_a_rev_pin_to_a_later_tag() {
+        let s = Scratch::new("rev");
+        let first = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        let manifest = root_manifest(&format!("rev = \"{first}\""));
+        fs::write(s.root.join("Cargo.toml"), manifest).unwrap();
+        s.release("0.2.0");
+        pin_at(&s.root, false).unwrap();
+        assert_eq!(s.pin(), tag("v0.2.0"));
+    }
+
+    #[test]
+    fn pin_refuses_uncommitted_untagged_mismatched_and_unpushed_work() {
         let s = Scratch::new("refuse");
         switch_local(&s.root, &s.day(1), 1).unwrap();
         fs::write(s.utils().join("notes.txt"), "x").unwrap();
         assert!(pin_at(&s.root, false).unwrap_err().contains("untracked"));
         fs::remove_file(s.utils().join("notes.txt")).unwrap();
-        commit(&s.utils(), "unpushed");
-        assert!(pin_at(&s.root, false).unwrap_err().contains("push it"));
-        assert_eq!(s.pin(), s.first);
+        s.commit("0.2.0");
+        let error = pin_at(&s.root, false).unwrap_err();
+        assert!(
+            error.contains("no vX.Y.Z tag") && error.contains("tag v0.2.0"),
+            "{error}"
+        );
+        git_in(&s.utils(), &["tag", "v0.3.0"]);
+        assert!(
+            pin_at(&s.root, false)
+                .unwrap_err()
+                .contains("says version 0.2.0")
+        );
+        git_in(&s.utils(), &["tag", "-d", "v0.3.0"]);
+        git_in(&s.utils(), &["tag", "v0.2.0"]);
+        assert!(
+            pin_at(&s.root, false)
+                .unwrap_err()
+                .contains("push origin v0.2.0")
+        );
+        assert_eq!(s.pin(), tag("v0.1.0"));
         assert_eq!(s.uses(1), Uses::Local);
     }
 
     #[test]
     fn pin_refuses_to_go_backwards_unless_forced() {
         let s = Scratch::new("back");
-        let second = commit(&s.utils(), "second");
-        git_in(
-            &s.utils(),
-            &["push", "-q", "origin", "HEAD:refs/heads/main"],
-        );
+        let first = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        s.release("0.2.0");
         pin_at(&s.root, false).unwrap();
-        git_in(&s.utils(), &["checkout", "-q", &s.first]);
+        git_in(&s.utils(), &["checkout", "-q", &first]);
+        assert!(
+            pin_at(&s.root, false)
+                .unwrap_err()
+                .contains("does not follow")
+        );
+        assert_eq!(s.pin(), tag("v0.2.0"));
+        pin_at(&s.root, true).unwrap();
+        assert_eq!(s.pin(), tag("v0.1.0"));
+    }
+
+    #[test]
+    fn pin_refuses_a_later_tag_off_the_pins_line_unless_forced() {
+        let s = Scratch::new("branch");
+        let first = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        s.release("0.2.0");
+        pin_at(&s.root, false).unwrap();
+        git_in(&s.utils(), &["checkout", "-q", "-b", "side", &first]);
+        s.release("0.3.0");
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
                 .contains("does not include")
         );
-        assert_eq!(s.pin(), second);
         pin_at(&s.root, true).unwrap();
-        assert_eq!(s.pin(), s.first);
+        assert_eq!(s.pin(), tag("v0.3.0"));
     }
 
     #[test]
@@ -539,14 +751,10 @@ mod tests {
         switch_local(&s.root, &s.day(1), 1).unwrap();
         let hand = DAY.replace(PINNED, r#"srm-utils = { path = "../../utils/" }"#);
         fs::write(s.day(2).join("Cargo.toml"), &hand).unwrap();
-        let second = commit(&s.utils(), "second");
-        git_in(
-            &s.utils(),
-            &["push", "-q", "origin", "HEAD:refs/heads/main"],
-        );
+        s.release("0.2.0");
         let error = pin_at(&s.root, false).unwrap_err();
         assert!(error.contains("2026/day02"), "{error}");
-        assert_ne!(s.pin(), second);
+        assert_eq!(s.pin(), tag("v0.1.0"));
         assert_eq!(s.uses(1), Uses::Local);
         assert!(switch_local(&s.root, &s.day(2), 2).is_err());
     }

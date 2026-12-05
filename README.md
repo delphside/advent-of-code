@@ -139,13 +139,13 @@ Fix any day it breaks, then commit the root `Cargo.toml`, `utils` and the
 days' `Cargo.toml` together. `pin` changes nothing, and says why, when:
 
 - `utils/` has uncommitted or untracked files;
-- its commit has no `vX.Y.Z` tag, or the tag differs from the `version` in
-  `utils/Cargo.toml`;
-- the tag is not on GitHub at that commit, as cargo fetches the pin from there
-  (`pin` asks GitHub, so it needs the network);
-- the tag is not a later version than the pin, or its commit does not include
-  the pinned one, as after a pull that moved the pin without
-  `git submodule update`; `pin --force` pins it anyway;
+- its commit has no `vX.Y.Z` tag matching the `version` in `utils/Cargo.toml`;
+- that tag is not on GitHub at that commit, as cargo fetches the pin from
+  there (`pin` asks GitHub, so it needs the network);
+- the tag is not a later version than the pin, as when `utils/` is behind
+  after a pull that moved the pin (run `git submodule update`);
+- the tag's commit does not include the pinned one, as for a release made on
+  a branch off it; `pin --force` pins it anyway, and pins an earlier tag too;
 - a day names utils by hand rather than with one of the two lines above. A day
   that does not use utils is left alone.
 

@@ -54,8 +54,9 @@ impl Version {
         }
     }
 
+    /// Only the plain form: `v01.2.3` or `v+1.2.3` would not round-trip.
     fn from_tag(tag: &str) -> Option<Version> {
-        Version::parse(tag.strip_prefix('v')?)
+        Version::parse(tag.strip_prefix('v')?).filter(|v| v.tag() == tag)
     }
 
     fn tag(self) -> String {
@@ -95,7 +96,7 @@ pub fn status() -> Result<(), String> {
     match submodule_head(&root) {
         Ok(head) => {
             let mut notes = Vec::new();
-            if let Some(version) = head_tag(&root)? {
+            for version in head_tags(&root)? {
                 notes.push(version.tag());
             }
             if submodule_dirty(&root)? {
@@ -187,32 +188,42 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
         );
     }
     let package = package_version(&read(&root.join("utils/Cargo.toml"))?)?;
-    let Some(version) = head_tag(root)? else {
+    let tags = head_tags(root)?;
+    let tag = package.tag();
+    if tags.is_empty() {
         return Err(format!(
             "utils/ commit {} has no vX.Y.Z tag. Set the version in utils/Cargo.toml if \
-             it has not moved since the last tag, commit, then: git -C utils tag {} && \
-             git -C utils push origin main {}",
-            short(&head),
-            package.tag(),
-            package.tag()
-        ));
-    };
-    let tag = version.tag();
-    if version != package {
-        return Err(format!(
-            "utils/ commit {} is tagged {tag}, but utils/Cargo.toml says version {}.{}.{}",
-            short(&head),
-            package.0,
-            package.1,
-            package.2
-        ));
-    }
-    // Cargo fetches the pin from GitHub, so the tag must be there.
-    if !tag_pushed(root, &tag, &head)? {
-        return Err(format!(
-            "tag {tag} is not on utils/'s remote at commit {}: git -C utils push origin {tag}",
+             it has not moved since the last tag, commit, then: git -C utils tag -a {tag} \
+             -m {tag} && git -C utils push origin HEAD:main {tag}",
             short(&head)
         ));
+    }
+    if !tags.contains(&package) {
+        let names: Vec<String> = tags.iter().map(|v| v.tag()).collect();
+        return Err(format!(
+            "utils/ commit {} is tagged {}, but utils/Cargo.toml says version {}",
+            short(&head),
+            names.join(", "),
+            &tag[1..]
+        ));
+    }
+    let version = package;
+    // Cargo fetches the pin from GitHub, so the tag must be there.
+    match remote_tag(root, &tag)? {
+        Some(commit) if commit == head => {}
+        Some(commit) => {
+            return Err(format!(
+                "the remote's {tag} is on commit {}, not utils/'s {}: \
+                 a version is tagged once, so set the next one in utils/Cargo.toml",
+                short(&commit),
+                short(&head)
+            ));
+        }
+        None => {
+            return Err(format!(
+                "tag {tag} is not on utils/'s remote: git -C utils push origin {tag}"
+            ));
+        }
     }
     let manifest = root.join("Cargo.toml");
     let text = read(&manifest)?;
@@ -223,15 +234,21 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
             && Version::from_tag(old_tag).is_none_or(|old| old >= version)
         {
             return Err(format!(
-                "{tag} does not follow the pin {old_tag}: tag a later version, or \
+                "{tag} does not follow the pin {old_tag}: if utils/ is behind after a \
+                 pull, run `git submodule update`; otherwise tag a later version, or \
                  `./aoc utils pin --force` to pin {tag} anyway"
+            ));
+        }
+        if !known(root, &old.git_name()) {
+            return Err(format!(
+                "utils/ does not have the pin {}: git -C utils fetch --tags, then pin",
+                old.shown()
             ));
         }
         if !descends(root, &old.git_name()) {
             return Err(format!(
-                "utils/ is on {tag}, which does not include the pin {}: after a pull, \
-                 run `git submodule update`; or `./aoc utils pin --force` to pin {tag} \
-                 anyway",
+                "{tag} does not include the pin {}, as from a branch off it: \
+                 `./aoc utils pin --force` to pin {tag} anyway",
                 old.shown()
             ));
         }
@@ -400,16 +417,18 @@ fn submodule_dirty(root: &Path) -> Result<bool, String> {
     Ok(!git(root, &["status", "--porcelain"])?.is_empty())
 }
 
-/// The highest `vX.Y.Z` tag on utils/'s commit, if any.
-fn head_tag(root: &Path) -> Result<Option<Version>, String> {
-    Ok(git(root, &["tag", "--points-at", "HEAD"])?
+/// The `vX.Y.Z` tags on utils/'s commit, lowest first.
+fn head_tags(root: &Path) -> Result<Vec<Version>, String> {
+    let mut tags: Vec<Version> = git(root, &["tag", "--points-at", "HEAD"])?
         .lines()
         .filter_map(Version::from_tag)
-        .max())
+        .collect();
+    tags.sort();
+    Ok(tags)
 }
 
-/// Whether utils/'s remote has `tag`, on commit `head`. Asks the remote.
-fn tag_pushed(root: &Path, tag: &str, head: &str) -> Result<bool, String> {
+/// The commit `tag` is on at utils/'s remote, if it is there. Asks the remote.
+fn remote_tag(root: &Path, tag: &str) -> Result<Option<String>, String> {
     let listed = git(
         root,
         &[
@@ -423,10 +442,24 @@ fn tag_pushed(root: &Path, tag: &str, head: &str) -> Result<bool, String> {
     let commit = |suffix: &str| {
         listed.lines().find_map(|line| {
             let (sha, name) = line.split_once('\t')?;
-            (name == format!("refs/tags/{tag}{suffix}")).then_some(sha)
+            (name == format!("refs/tags/{tag}{suffix}")).then(|| sha.to_string())
         })
     };
-    Ok(commit("^{}").or(commit("")) == Some(head))
+    Ok(commit("^{}").or_else(|| commit("")))
+}
+
+/// Whether utils/ has the commit `name` names.
+fn known(root: &Path, name: &str) -> bool {
+    git(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ],
+    )
+    .is_ok()
 }
 
 /// Whether utils/'s commit includes the pinned one. A pin utils/ has never
@@ -550,7 +583,9 @@ mod tests {
     fn versions_parse_and_order_by_number() {
         assert_eq!(Version::from_tag("v0.10.2"), Some(Version(0, 10, 2)));
         assert!(Version(0, 10, 0) > Version(0, 9, 9));
-        for bad in ["0.2.4", "v0.2", "v0.2.4.1", "v0.2.x", "release"] {
+        for bad in [
+            "0.2.4", "v0.2", "v0.2.4.1", "v0.2.x", "release", "v01.2.3", "v+1.2.3",
+        ] {
             assert_eq!(Version::from_tag(bad), None, "{bad}");
         }
         let manifest = "[package]\nname = \"srm-utils\"\nversion = \"0.2.4\"\n\n[dependencies]\nversion = \"9.9.9\"\n";
@@ -691,7 +726,7 @@ mod tests {
         s.commit("0.2.0");
         let error = pin_at(&s.root, false).unwrap_err();
         assert!(
-            error.contains("no vX.Y.Z tag") && error.contains("tag v0.2.0"),
+            error.contains("no vX.Y.Z tag") && error.contains("tag -a v0.2.0"),
             "{error}"
         );
         git_in(&s.utils(), &["tag", "v0.3.0"]);
@@ -743,6 +778,46 @@ mod tests {
         );
         pin_at(&s.root, true).unwrap();
         assert_eq!(s.pin(), tag("v0.3.0"));
+    }
+
+    #[test]
+    fn pin_takes_a_pushed_lightweight_tag_matching_the_version_among_several() {
+        let s = Scratch::new("light");
+        s.commit("0.2.0");
+        git_in(&s.utils(), &["tag", "v0.2.0"]);
+        git_in(&s.utils(), &["tag", "v0.9.0"]);
+        git_in(&s.utils(), &["push", "-q", "origin", "v0.2.0"]);
+        pin_at(&s.root, false).unwrap();
+        assert_eq!(s.pin(), tag("v0.2.0"));
+    }
+
+    #[test]
+    fn pin_refuses_a_tag_the_remote_has_on_another_commit() {
+        let s = Scratch::new("moved");
+        s.release("0.2.0");
+        git_in(&s.utils(), &["tag", "-d", "v0.2.0"]);
+        s.commit("0.2.0");
+        git_in(&s.utils(), &["tag", "v0.2.0"]);
+        let error = pin_at(&s.root, false).unwrap_err();
+        assert!(
+            error.contains("the remote's v0.2.0 is on commit"),
+            "{error}"
+        );
+        assert_eq!(s.pin(), tag("v0.1.0"));
+    }
+
+    #[test]
+    fn pin_refuses_to_move_from_a_tag_pin_that_is_not_a_version_unless_forced() {
+        let s = Scratch::new("odd");
+        fs::write(s.root.join("Cargo.toml"), root_manifest("tag = \"latest\"")).unwrap();
+        s.release("0.2.0");
+        assert!(
+            pin_at(&s.root, false)
+                .unwrap_err()
+                .contains("does not follow")
+        );
+        pin_at(&s.root, true).unwrap();
+        assert_eq!(s.pin(), tag("v0.2.0"));
     }
 
     #[test]

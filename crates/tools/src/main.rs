@@ -1,0 +1,162 @@
+//! The `aoc` command, run through `./aoc` at the workspace root.
+
+mod calendar;
+mod fetch;
+mod scaffold;
+
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+const USAGE: &str = "\
+usage: ./aoc <command> [DAY] [options]
+
+  start DAY [--paste]   create the day's crate if absent, then fetch the input if absent
+  fetch DAY [--paste]   fetch the input only; --paste takes it from the clipboard or stdin
+  run DAY [OPTIONS]     run the day in release mode; OPTIONS are the day's own:
+                        --part N, --example N, --input [PATH], --runs N
+  test [DAY]            run the tests, the input regression included
+  help                  show this
+
+  --year YEAR goes with any command; the default is AOC_YEAR, or this year.";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match dispatch(args) {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("aoc: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The puzzle a command is about.
+pub struct Day {
+    pub year: u32,
+    pub day: u32,
+}
+
+impl Day {
+    pub fn dir_name(&self) -> String {
+        format!("day{:02}", self.day)
+    }
+
+    pub fn package(&self) -> String {
+        format!("aoc{}-day{:02}", self.year, self.day)
+    }
+
+    pub fn crate_dir(&self) -> PathBuf {
+        root().join(self.year.to_string()).join(self.dir_name())
+    }
+
+    pub fn input_path(&self) -> PathBuf {
+        root()
+            .join("inputs")
+            .join(self.year.to_string())
+            .join(format!("{}.txt", self.dir_name()))
+    }
+}
+
+/// The workspace root: two folders above this crate, or `AOC_ROOT`.
+pub fn root() -> PathBuf {
+    let root = std::env::var_os("AOC_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    root.canonicalize().unwrap_or(root)
+}
+
+fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
+    let (year, mut args) = take_year(args)?;
+    if args.is_empty() {
+        return Err(USAGE.into());
+    }
+    let command = args.remove(0);
+    match command.as_str() {
+        "start" | "fetch" => {
+            let paste = take_flag(&mut args, "--paste");
+            let day = parse_day(year, args.first())?;
+            if args.len() > 1 {
+                return Err(format!("unexpected {}", args[1]));
+            }
+            // The crate first, so a day can be started before the input is out.
+            if command == "start" {
+                scaffold::day(&day)?;
+            }
+            fetch::input(&day, paste)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "run" => {
+            let day = parse_day(year, args.first())?;
+            let mut cargo = Command::new("cargo");
+            cargo.args([
+                "run",
+                "--quiet",
+                "--release",
+                "--package",
+                &day.package(),
+                "--",
+            ]);
+            cargo.args(&args[1..]);
+            status(cargo)
+        }
+        "test" => {
+            let mut cargo = Command::new("cargo");
+            cargo.arg("test");
+            if let Some(day) = args.first() {
+                cargo.args(["--package", &parse_day(year, Some(day))?.package()]);
+            } else {
+                cargo.arg("--workspace");
+            }
+            cargo.args(["--release", "--", "--include-ignored"]);
+            status(cargo)
+        }
+        "help" | "--help" | "-h" => {
+            println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        other => Err(format!("unknown command {other}\n{USAGE}")),
+    }
+}
+
+fn status(mut command: Command) -> Result<ExitCode, String> {
+    command.current_dir(root());
+    let status = command
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    Ok(ExitCode::from(
+        status.code().unwrap_or(1).clamp(0, 255) as u8
+    ))
+}
+
+fn take_year(mut args: Vec<String>) -> Result<(u32, Vec<String>), String> {
+    let mut year = match std::env::var("AOC_YEAR") {
+        Ok(y) => y
+            .parse()
+            .map_err(|_| format!("AOC_YEAR={y} is not a year"))?,
+        Err(_) => calendar::now().year,
+    };
+    if let Some(i) = args.iter().position(|a| a == "--year") {
+        let value = args.get(i + 1).ok_or("--year needs a year")?;
+        year = value
+            .parse()
+            .map_err(|_| format!("{value} is not a year"))?;
+        args.drain(i..=i + 1);
+    }
+    Ok((year, args))
+}
+
+fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
+    let before = args.len();
+    args.retain(|a| a != flag);
+    args.len() != before
+}
+
+fn parse_day(year: u32, arg: Option<&String>) -> Result<Day, String> {
+    let arg = arg.ok_or("which day?")?;
+    let day: u32 = arg.parse().map_err(|_| format!("{arg} is not a day"))?;
+    let last = calendar::last_day(year);
+    if !(1..=last).contains(&day) {
+        return Err(format!("{year} has days 1 to {last}"));
+    }
+    Ok(Day { year, day })
+}

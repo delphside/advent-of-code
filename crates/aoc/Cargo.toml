@@ -1,0 +1,9 @@
+[package]
+name = "aoc"
+version = "0.1.0"
+edition.workspace = true
+description = "Runs a day's parts, finds its files and checks its answers"
+
+[dependencies]
+srm-utils.workspace = true
+toml = "0.9"

@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# Runs the workspace's own tooling, always at the version checked out.
+# Usage: ./aoc help
+exec cargo run --quiet --release --manifest-path "$(dirname "$0")/Cargo.toml" --package tools -- "$@"

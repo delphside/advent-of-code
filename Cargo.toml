@@ -1,14 +1,17 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "20*/day*"]
+# The utils submodule is a dependency of a day while it is local, not a member.
+exclude = ["utils"]
 
 [workspace.package]
 edition = "2024"
 
 [workspace.dependencies]
 aoc = { path = "crates/aoc" }
-# The owner's utils crate, pinned to one commit. To build against a local
-# working copy instead, see "The utils crate" in README.md.
+# The owner's utils crate, pinned to one commit. `./aoc utils local DAY` points
+# one day at the utils/ submodule instead; `./aoc utils pin` moves this rev
+# (README.md, "The utils crate").
 srm-utils = { git = "https://github.com/SteveStyle/utils", rev = "eca20bc011a4d27997b81ca89650fcd03917fa6b" }
 
 [profile.release]

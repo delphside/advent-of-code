@@ -1,0 +1,7 @@
+/target/
+# Puzzle inputs are never committed: the event asks that they stay private.
+/inputs/
+# Local override of the utils crate (README.md, "The utils crate").
+/.cargo/config.toml
+# Differs while the local utils patch is on; the utils pin is in Cargo.toml.
+Cargo.lock

@@ -1,0 +1,12 @@
+[package]
+name = "tools"
+version = "0.1.0"
+edition.workspace = true
+description = "The aoc command: start, fetch, run and test a day"
+
+[[bin]]
+name = "aoc"
+path = "src/main.rs"
+
+[dependencies]
+ureq = "3"

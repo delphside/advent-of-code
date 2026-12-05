@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "20*/day*"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+aoc = { path = "crates/aoc" }
+# The owner's utils crate, pinned to one commit. To build against a local
+# working copy instead, see "The utils crate" in README.md.
+srm-utils = { git = "https://github.com/SteveStyle/utils", rev = "eca20bc011a4d27997b81ca89650fcd03917fa6b" }
+
+[profile.release]
+lto = true

@@ -33,6 +33,7 @@ aoc                           runs the tooling at the version checked out
 crates/aoc/                   the runner each day calls: files, timing, answers
 crates/tools/                 the ./aoc command
 inputs/2026/day05.txt         the input: git-ignored, never committed
+utils/                        the utils submodule, for the day being coded
 2026/day05/
   src/main.rs                 aoc::main!(aoc2026_day05::part1, aoc2026_day05::part2);
   src/lib.rs                  pub fn part1(input: &str) -> Answer, part2, aoc::tests!
@@ -88,31 +89,46 @@ Solutions and the runner use Stephen's utils crate, package `srm-utils`
 | Where | What | Why |
 | --- | --- | --- |
 | `crates/aoc/src/runner.rs` | `srm_utils::timer::time` | times each part over `--runs` runs and reports the median |
-| each day's `Cargo.toml` | `srm-utils.workspace = true` | so a solution can use anything in it, such as `time!`, `grid` or `pos` |
+| each day's `Cargo.toml` | `srm-utils.workspace = true`, or the `utils/` path while the day is local | so a solution can use anything in it, such as `time!`, `grid` or `pos` |
 
-**The pin.** The root `Cargo.toml` names one commit of utils:
+**The pin.** The root `Cargo.toml` names one commit of utils, and every day
+uses it through `srm-utils.workspace = true`:
 
 ```toml
 [workspace.dependencies]
 srm-utils = { git = "https://github.com/SteveStyle/utils", rev = "eca20bc..." }
 ```
 
-Every build from a clean clone uses that commit. To move to a newer utils,
-push it to GitHub, change `rev` to its commit and commit that one line.
+**Changing utils while coding a day.** `utils/` is a git submodule of
+SteveStyle/utils, a working copy inside this repository. While you code a day,
+only that day sees your utils edits; the others stay on the pin, so nothing
+else can break:
 
-**Developing utils alongside.** To build against your local working copy
-instead, without touching `Cargo.toml`, create `.cargo/config.toml` at the
-root (git ignores it):
-
-```toml
-[patch."https://github.com/SteveStyle/utils"]
-srm-utils = { path = "/home/steve/utils" }
+```sh
+git submodule update --init   # once after cloning: fills utils/
+./aoc utils local 5           # day 5 now builds against utils/, edits included
+./aoc utils status            # the pin, utils/'s commit, and which days are local
 ```
 
-Point `path` at your utils worktree. While the file is there, every build uses
-your working copy, edits included; delete or rename it to go back to the pin.
-`cargo tree -i srm-utils` shows which one is in use. `Cargo.lock` is
-git-ignored because it differs while the patch is on.
+`local` changes one line of the day's `Cargo.toml` to
+`srm-utils = { path = "../../utils" }`. Commit and push the day as usual; CI
+checks out the submodule.
+
+**When the day is done.** Commit your utils changes inside `utils/` and push
+them to GitHub, then:
+
+```sh
+./aoc utils pin               # pin utils/'s commit; every local day goes back to the pin
+./aoc test                    # every day against the new utils
+```
+
+Fix any day it breaks, then commit the root `Cargo.toml`, `utils` and the
+days' `Cargo.toml` together. `pin` refuses while `utils/` has uncommitted
+changes or its commit is on no branch of GitHub, as cargo fetches the pin from
+there.
+
+`cargo tree -p aoc2026-day05 -i srm-utils` shows which utils a day uses.
+`Cargo.lock` is not committed: the pin is in `Cargo.toml`.
 
 ## Fetching inputs
 

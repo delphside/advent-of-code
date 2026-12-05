@@ -10,7 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cargo fmt --all --check
+        with:
+          # A day switched to utils/ builds from the submodule.
+          submodules: true
+      - run: cargo fmt --check  # members only, not a local utils/
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The input tests are ignored: inputs are never committed.
       - run: cargo test --workspace

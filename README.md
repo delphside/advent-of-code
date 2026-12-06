@@ -17,6 +17,7 @@ inputs, creates a day's crate, runs it and checks its answers.
 ./aoc run 5            # both parts, on every example and the input
 ./aoc run 5 --part 2 --example 1 --runs 20
 ./aoc test 5           # the examples, and the input's accepted answers
+./aoc asm 5 | less     # the optimised assembly, by Rust line
 ```
 
 Commit after each part, or more often, straight to `main`. Submit answers on
@@ -194,6 +195,30 @@ To save the cookie, once a season or when the site refuses it:
 Without a cookie, copy the input on the site and run `./aoc fetch 5 --paste`:
 in WSL it reads the Windows clipboard through `powershell.exe`, or reads
 standard input when something is piped in.
+
+## Reading the assembly
+
+`./aoc asm DAY` shows the assembly the optimiser made of the day's library.
+Each run of instructions is headed by the Rust line it came from, so inlined
+code shows where it came from too. A name after the day keeps only the
+functions whose name contains it, such as `./aoc asm 1 part2`. Pipe it to
+`less` for a long day.
+
+```text
+                                  ; 2026/day01/src/lib.rs:41  arr[value as usize] += 1;
+        movzx	edi, cx
+        cmp	edi, 999
+        ja	.LBB0_37
+        inc	word ptr [rsp + 2*rdi + 2032]
+```
+
+It builds the release profile in `target/asm`, so the normal build is not
+rebuilt, with one codegen unit and line tables added. That is what
+`cargo rustc --release --lib -p aocYYYY-dayNN -- --emit asm -C
+codegen-units=1 -C debuginfo=line-tables-only` does by hand, with Intel
+syntax on x86. Line tables should not change the code. Lines from the standard
+library show their text where the `rust-src` component is installed
+(`rustup component add rust-src`), and only the file and line otherwise.
 
 ## Profiling
 

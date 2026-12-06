@@ -172,8 +172,14 @@ fn in_step(root: &Path) -> Result<Step, String> {
     if days(root)?.iter().any(|(_, uses)| *uses == Uses::Local) {
         return Ok(Step::Local);
     }
+    if !root.join("utils/Cargo.toml").exists() {
+        return Err("utils/ is empty: run `git submodule update --init`".into());
+    }
     let recorded = recorded(root).ok_or("the repository records no commit for utils/")?;
     let pin = read_pin(&read(&root.join("Cargo.toml"))?)?;
+    // A tag utils/ already has wins over the remote's: a tag moved on the
+    // remote while it was being placed is seen after `git -C utils fetch
+    // --tags --force`.
     let pinned = match &pin {
         Pin::Rev(rev) if known(root, rev) => {
             git(root, &["rev-parse", &format!("{rev}^{{commit}}")])?
@@ -189,14 +195,35 @@ fn in_step(root: &Path) -> Result<Step, String> {
     if recorded.starts_with(&pinned) || pinned.starts_with(&recorded) {
         return Ok(Step::Same);
     }
+    let checkout = match &pin {
+        Pin::Tag(tag) => tag.clone(),
+        Pin::Rev(rev) => rev.clone(),
+    };
+    let to_pin = format!(
+        "check utils/ out at the pin and record it: `git -C utils fetch --tags && \
+         git -C utils checkout {checkout}`, then `git add utils`"
+    );
+    let to_utils = "move the pin to utils/: `./aoc utils pin`".to_string();
+    let remedy = if is_ancestor(root, &recorded, &pinned) {
+        to_pin
+    } else if is_ancestor(root, &pinned, &recorded) {
+        to_utils
+    } else {
+        format!("if utils/ is right, {to_utils}; if the pin is right, {to_pin}")
+    };
+    let pin_is = match &pin {
+        Pin::Tag(tag) => format!("the pin {tag} is commit {}", short(&pinned)),
+        Pin::Rev(_) => format!("the pin is commit {}", short(&pinned)),
+    };
     Ok(Step::Apart(format!(
-        "the repository records utils commit {}, but the pin {} is commit {}: if \
-         utils/ moved on, run `./aoc utils pin`; if the pin moved, run \
-         `git submodule update` and `git add utils`",
-        short(&recorded),
-        pin.shown(),
-        short(&pinned)
+        "the repository records utils commit {}, but {pin_is}: {remedy}",
+        short(&recorded)
     )))
+}
+
+/// Whether utils/ has both commits and `older` is an ancestor of `newer`.
+fn is_ancestor(root: &Path, older: &str, newer: &str) -> bool {
+    git(root, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 
 /// Switches one day to the submodule's working copy.
@@ -818,6 +845,78 @@ mod tests {
         assert_eq!(in_step(&s.root).unwrap(), Step::Same);
         fs::write(s.root.join("Cargo.toml"), root_manifest("tag = \"v9.9.9\"")).unwrap();
         assert!(in_step(&s.root).unwrap_err().contains("neither in utils/"));
+    }
+
+    #[test]
+    fn in_step_says_how_to_follow_a_pin_ahead_of_the_recorded_commit() {
+        let s = Scratch::new("step-ahead");
+        record_utils(&s);
+        s.release("0.2.0");
+        fs::write(s.root.join("Cargo.toml"), root_manifest("tag = \"v0.2.0\"")).unwrap();
+        git_in(&s.utils(), &["checkout", "-q", "v0.1.0"]);
+        let Step::Apart(problem) = in_step(&s.root).unwrap() else {
+            panic!("expected out of step");
+        };
+        assert!(
+            problem.contains("git -C utils checkout v0.2.0"),
+            "{problem}"
+        );
+        assert!(!problem.contains("./aoc utils pin"), "{problem}");
+        // Following the remedy brings them into step.
+        git_in(&s.utils(), &["checkout", "-q", "v0.2.0"]);
+        record_utils(&s);
+        assert_eq!(in_step(&s.root).unwrap(), Step::Same);
+    }
+
+    #[test]
+    fn in_step_reads_the_recorded_commit_not_the_utils_checkout() {
+        let s = Scratch::new("step-index");
+        record_utils(&s);
+        s.commit("0.1.1");
+        assert_eq!(in_step(&s.root).unwrap(), Step::Same);
+    }
+
+    #[test]
+    fn in_step_compares_a_rev_pin() {
+        let s = Scratch::new("step-rev");
+        record_utils(&s);
+        let head = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        for rev in [head.clone(), head[..7].to_string()] {
+            fs::write(
+                s.root.join("Cargo.toml"),
+                root_manifest(&format!("rev = \"{rev}\"")),
+            )
+            .unwrap();
+            assert_eq!(in_step(&s.root).unwrap(), Step::Same, "{rev}");
+        }
+        s.commit("0.1.1");
+        record_utils(&s);
+        let Step::Apart(problem) = in_step(&s.root).unwrap() else {
+            panic!("expected out of step");
+        };
+        assert!(
+            problem.contains(&format!("the pin is commit {}:", &head[..7])),
+            "{problem}"
+        );
+        assert!(problem.contains("./aoc utils pin"), "{problem}");
+        fs::write(
+            s.root.join("Cargo.toml"),
+            root_manifest("rev = \"0123456789abcdef\""),
+        )
+        .unwrap();
+        assert!(matches!(in_step(&s.root).unwrap(), Step::Apart(_)));
+    }
+
+    #[test]
+    fn in_step_says_when_utils_is_empty() {
+        let s = Scratch::new("step-empty");
+        record_utils(&s);
+        fs::remove_file(s.utils().join("Cargo.toml")).unwrap();
+        assert!(
+            in_step(&s.root)
+                .unwrap_err()
+                .contains("git submodule update --init")
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ aoc = { path = "crates/aoc" }
 # The owner's utils crate, pinned to one release. `./aoc utils local DAY` points
 # one day at the utils/ submodule instead; `./aoc utils pin` moves the pin to a
 # vX.Y.Z tag (README.md, "The utils crate").
-srm-utils = { git = "https://github.com/SteveStyle/utils", tag = "v0.2.3" }
+srm-utils = { git = "https://github.com/SteveStyle/utils", tag = "v0.2.4" }
 
 [profile.release]
 lto = true

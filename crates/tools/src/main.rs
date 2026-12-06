@@ -17,9 +17,9 @@ usage: ./aoc <command> [DAY] [options]
   run DAY [OPTIONS]     run the day in release mode; OPTIONS are the day's own:
                         --part N, --example N, --input [PATH], --runs N
   test [DAY]            run the tests, the input regression included
-  asm DAY [NAME]        show the day's optimised assembly, each run of
-                        instructions headed by its Rust line; NAME keeps only
-                        the functions whose name contains it
+  asm DAY [NAME]        show the day's functions as the release binary runs
+                        them, each run of instructions headed by its Rust line;
+                        NAME keeps only the functions whose name contains it
   utils status          show the utils pin, utils/'s commit and the local days
   utils check           fail if the commit recorded for utils/ is not the pin
   utils local DAY       build that day alone against the utils/ working copy

@@ -3,20 +3,23 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::{Day, root};
 
-/// Builds the day's library as the release build does, and prints its
-/// functions, or those whose name contains `name`.
+/// Builds the day's binary as the release build does, link-time
+/// optimisation included, and prints the day's own functions, or those whose
+/// name contains `name`.
 pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
     let target = root().join("target/asm");
+    let package = day.package();
     let mut cargo = Command::new("cargo");
     cargo
         .current_dir(root())
-        .args(["rustc", "--quiet", "--release", "--lib", "--package"])
-        .arg(day.package())
+        .args(["rustc", "--quiet", "--release", "--package", &package])
+        .args(["--bin", &package])
         .arg("--target-dir")
         .arg(&target)
         .args(["--", "--emit", "asm", "-C", "codegen-units=1"])
@@ -28,23 +31,32 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     if !status.success() {
-        return Err(format!("the build of {} failed", day.package()));
+        return Err(format!("the build of {package} failed"));
     }
-    let listing = newest_listing(&target.join("release/deps"), &day.package())?;
+    let listing = newest_listing(&target.join("release/deps"), &package)?;
     let text = fs::read_to_string(&listing)
         .map_err(|e| format!("cannot read {}: {e}", listing.display()))?;
-    let shown = annotate(&text, name, &mut SourceFiles::new(root()));
+    if !text.contains(",@function") {
+        return Err(format!(
+            "{} marks no functions as Linux listings do: ./aoc asm reads only \
+             those, as on WSL",
+            listing.display()
+        ));
+    }
+    let own = format!("{}::", package.replace('-', "_"));
+    let keep = |f: &str| f.contains(&own) && name.is_none_or(|n| f.contains(n));
+    let shown = annotate(&text, &keep, &mut SourceFiles::new(root()));
     if shown.is_empty() {
         return Err(match name {
             Some(name) => format!(
-                "no function in {} has {name} in its name: rustc leaves a very small \
-                 function, such as an unsolved part, to be compiled where it is called",
-                day.package()
+                "no function of {package} has {name} in its name; a very small one \
+                 may have been inlined into its caller"
             ),
-            None => format!("{} has no functions", day.package()),
+            None => format!("{package} has no functions of its own"),
         });
     }
-    print!("{shown}");
+    // A reader such as `less` may close the pipe early; that is not an error.
+    let _ = std::io::stdout().lock().write_all(shown.as_bytes());
     Ok(())
 }
 
@@ -67,6 +79,8 @@ fn newest_listing(deps: &Path, package: &str) -> Result<PathBuf, String> {
 struct SourceFiles {
     root: PathBuf,
     files: HashMap<String, Option<Vec<String>>>,
+    /// The toolchain's sysroot, asked for once, when first needed.
+    sysroot: Option<Option<PathBuf>>,
 }
 
 impl SourceFiles {
@@ -74,21 +88,40 @@ impl SourceFiles {
         SourceFiles {
             root,
             files: HashMap::new(),
+            sysroot: None,
         }
     }
 
     fn line(&mut self, path: &str, line: usize) -> Option<&str> {
+        if !self.files.contains_key(path) {
+            let text = fs::read_to_string(path)
+                .ok()
+                .or_else(|| fs::read_to_string(self.rust_src(path)?).ok())
+                .map(|t| t.lines().map(str::to_string).collect());
+            self.files.insert(path.to_string(), text);
+        }
         self.files
-            .entry(path.to_string())
-            .or_insert_with(|| {
-                fs::read_to_string(path)
-                    .ok()
-                    .or_else(|| fs::read_to_string(rust_src(path)?).ok())
-                    .map(|t| t.lines().map(str::to_string).collect())
-            })
+            .get(path)?
             .as_ref()?
             .get(line.checked_sub(1)?)
             .map(String::as_str)
+    }
+
+    /// Where the `rust-src` component keeps a standard library file that
+    /// rustc names by the path it was built at, if the component is
+    /// installed for the toolchain the workspace builds with.
+    fn rust_src(&mut self, path: &str) -> Option<PathBuf> {
+        let rest = &path[path.find("/library/")? + 1..];
+        let root = &self.root;
+        let sysroot = self.sysroot.get_or_insert_with(|| {
+            let out = Command::new("rustc")
+                .current_dir(root)
+                .args(["--print", "sysroot"])
+                .output()
+                .ok()?;
+            Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim()))
+        });
+        Some(sysroot.as_ref()?.join("lib/rustlib/src/rust").join(rest))
     }
 
     /// The path as the reader knows it: from the workspace root, or from
@@ -105,25 +138,10 @@ impl SourceFiles {
     }
 }
 
-/// Where the `rust-src` component keeps a standard library file that rustc
-/// names by the path it was built at, if the component is installed.
-fn rust_src(path: &str) -> Option<PathBuf> {
-    let rest = &path[path.find("/library/")? + 1..];
-    let out = Command::new("rustc")
-        .args(["--print", "sysroot"])
-        .output()
-        .ok()?;
-    let sysroot = String::from_utf8(out.stdout).ok()?;
-    Some(
-        Path::new(sysroot.trim())
-            .join("lib/rustlib/src/rust")
-            .join(rest),
-    )
-}
-
-/// The functions of an assembly listing, each instruction run headed by the
-/// Rust line it came from, symbols demangled and directives dropped.
-fn annotate(listing: &str, name: Option<&str>, sources: &mut SourceFiles) -> String {
+/// The functions of an assembly listing that `keep` keeps by demangled name,
+/// each instruction run headed by the Rust line it came from, symbols
+/// demangled and directives dropped.
+fn annotate(listing: &str, keep: &dyn Fn(&str) -> bool, sources: &mut SourceFiles) -> String {
     let mut files: HashMap<String, String> = HashMap::new();
     let mut functions: Vec<String> = Vec::new();
     let mut out = String::new();
@@ -149,7 +167,7 @@ fn annotate(listing: &str, name: Option<&str>, sources: &mut SourceFiles) -> Str
             && functions.iter().any(|f| f == label)
         {
             let shown = format!("{:#}", rustc_demangle::demangle(label));
-            if name.is_none_or(|n| shown.contains(n)) {
+            if keep(&shown) {
                 current = Some((shown, String::new()));
                 last = None;
                 instructions = 0;
@@ -160,8 +178,9 @@ fn annotate(listing: &str, name: Option<&str>, sources: &mut SourceFiles) -> Str
             continue;
         };
         if line.starts_with(".Lfunc_end") {
+            let plural = if instructions == 1 { "" } else { "s" };
             out.push_str(&format!(
-                "{function}  ({instructions} instructions)\n{text}\n"
+                "{function}  ({instructions} instruction{plural})\n{text}\n"
             ));
             current = None;
             continue;
@@ -264,8 +283,13 @@ _RNvCscRSkXOdgNBR_13aoc2026_day015part1:
 	.size	_RNvCscRSkXOdgNBR_13aoc2026_day015part1, .Lfunc_end0-_RNvCscRSkXOdgNBR_13aoc2026_day015part1
 	.type	_RNvCscRSkXOdgNBR_13aoc2026_day015part2,@function
 _RNvCscRSkXOdgNBR_13aoc2026_day015part2:
+	.loc	2 9 1
 	ret
 .Lfunc_end1:
+	.type	_RNvNtCscI6d9CVNmLh_4core9panicking5panic,@function
+_RNvNtCscI6d9CVNmLh_4core9panicking5panic:
+	ud2
+.Lfunc_end2:
 	.type	.Lanon.0,@object
 .Lanon.0:
 	.ascii	"text"
@@ -281,9 +305,14 @@ _RNvCscRSkXOdgNBR_13aoc2026_day015part2:
         s
     }
 
+    /// What `show` keeps: the day's own functions with `name` in them.
+    fn day01(name: &str) -> impl Fn(&str) -> bool {
+        move |f: &str| f.contains("aoc2026_day01::") && f.contains(name)
+    }
+
     #[test]
     fn annotate_heads_each_run_with_its_rust_line_and_drops_directives() {
-        let shown = annotate(LISTING, None, &mut sources());
+        let shown = annotate(LISTING, &day01(""), &mut sources());
         let expected = "\
 aoc2026_day01::part1  (4 instructions)
                                   ; 2026/day01/src/lib.rs:2  let x = 1;
@@ -294,7 +323,8 @@ aoc2026_day01::part1  (4 instructions)
         call\tqword ptr [rip + core::panicking::panic@GOTPCREL]
         ret
 
-aoc2026_day01::part2  (1 instructions)
+aoc2026_day01::part2  (1 instruction)
+                                  ; core/src/num/mod.rs:9
         ret
 
 ";
@@ -302,11 +332,36 @@ aoc2026_day01::part2  (1 instructions)
     }
 
     #[test]
-    fn annotate_shows_only_functions_whose_name_has_the_filter() {
-        let shown = annotate(LISTING, Some("part2"), &mut sources());
+    fn annotate_keeps_functions_by_their_demangled_name() {
+        let shown = annotate(LISTING, &day01("day01::part2"), &mut sources());
         assert!(shown.starts_with("aoc2026_day01::part2"), "{shown}");
         assert!(!shown.contains("part1"), "{shown}");
-        assert_eq!(annotate(LISTING, Some("part3"), &mut sources()), "");
+        assert_eq!(annotate(LISTING, &day01("part3"), &mut sources()), "");
+        let all = annotate(LISTING, &|_: &str| true, &mut sources());
+        assert!(
+            all.contains("core::panicking::panic  (1 instruction)"),
+            "{all}"
+        );
+    }
+
+    #[test]
+    fn newest_listing_takes_the_last_written_for_the_package() {
+        let dir = std::env::temp_dir().join(format!("aoc-asm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "aoc2026_day01-old.s",
+            "aoc2026_day02-x.s",
+            "aoc2026_day01-x.d",
+        ] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(dir.join("aoc2026_day01-new.s"), "").unwrap();
+        let found = newest_listing(&dir, "aoc2026-day01").unwrap();
+        assert_eq!(found, dir.join("aoc2026_day01-new.s"));
+        assert!(newest_listing(&dir, "aoc2026-day03").is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -333,6 +388,8 @@ aoc2026_day01::part2  (1 instructions)
             "call core::panicking::panic@PLT"
         );
         assert_eq!(demangle_symbols("mov eax, A_RNvX"), "mov eax, A_RNvX");
+        let glued = "call x_RNvNtCscI6d9CVNmLh_4core9panicking5panic";
+        assert_eq!(demangle_symbols(glued), glued);
         assert_eq!(
             demangle_symbols("lea rdx, [rip + .L_Rx]"),
             "lea rdx, [rip + .L_Rx]"

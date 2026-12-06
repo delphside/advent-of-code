@@ -20,13 +20,15 @@ enum Verdict {
 }
 
 /// Runs the day from its command line and prints one line per source and
-/// part. Returns the process exit code: 1 if any answer is wrong.
+/// part. Returns the process exit code, by the programme's scheme: 64 for
+/// a bad option, 2 for a file named but not readable or a bad answers.toml,
+/// otherwise 1 if any answer is wrong.
 pub fn run(manifest_dir: &str, part1: Part, part2: Part) -> i32 {
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(message) => {
             eprintln!("{message}");
-            return 2;
+            return 64;
         }
     };
     let files = DayFiles::from_manifest_dir(manifest_dir);
@@ -39,7 +41,10 @@ pub fn run(manifest_dir: &str, part1: Part, part2: Part) -> i32 {
     };
     println!("{} {}", files.year, files.day);
     let mut wrong = false;
-    for source in sources(&files, &options) {
+    let sources = sources(&files, &options);
+    // A named example that is not there is a missing file, as for --input.
+    let mut unreadable = options.example.is_some() && sources.is_empty();
+    for source in sources {
         let text = match files::read(&source.path) {
             Ok(text) => text,
             Err(message) => {
@@ -50,6 +55,7 @@ pub fn run(manifest_dir: &str, part1: Part, part2: Part) -> i32 {
                     );
                 } else {
                     println!("  {}: {message}", source.name);
+                    unreadable = true;
                 }
                 continue;
             }
@@ -69,7 +75,7 @@ pub fn run(manifest_dir: &str, part1: Part, part2: Part) -> i32 {
             );
         }
     }
-    i32::from(wrong)
+    if unreadable { 2 } else { i32::from(wrong) }
 }
 
 /// The test the `tests!` macro writes for the examples: every example

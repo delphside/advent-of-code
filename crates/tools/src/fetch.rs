@@ -46,7 +46,7 @@ fn from_site(day: &Day) -> Result<String, Failure> {
     let opens = calendar::opens(day.year, day.day);
     let wait = opens - calendar::now().seconds;
     if wait > 0 {
-        return Err(Failure::Business(format!(
+        return Err(Failure::Transient(format!(
             "{} day {} opens in {}h {}m (05:00 UTC)",
             day.year,
             day.day,
@@ -63,27 +63,35 @@ fn from_site(day: &Day) -> Result<String, Failure> {
         .header("Cookie", &format!("session={cookie}"))
         .header("User-Agent", USER_AGENT)
         .call()
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(400 | 401 | 403) => Failure::Permanent(
-                "the site refused the session cookie: it has probably expired. \
-                 Copy a fresh one (README.md, \"Fetching inputs\"), or use --paste"
-                    .into(),
-            ),
-            ureq::Error::StatusCode(404) => {
-                Failure::Business("the site has no input for that day yet".into())
-            }
-            ureq::Error::StatusCode(code @ (429 | 500..)) => {
-                Failure::Transient(format!("the site answered {code}; try again later"))
-            }
-            ureq::Error::StatusCode(code) => {
-                Failure::Permanent(format!("the site answered {code}"))
-            }
-            other => Failure::Transient(format!("fetching the input failed: {other}")),
-        })?;
+        .map_err(classify)?;
     response
         .body_mut()
         .read_to_string()
         .map_err(|e| Failure::Transient(format!("reading the input failed: {e}")))
+}
+
+/// What a failed request means: the site refusing the cookie is permanent
+/// until it is renewed; the site busy or down, or the network failing on
+/// the way, may pass; anything else (a bad address, TLS or proxy settings)
+/// is wrong until fixed.
+fn classify(error: ureq::Error) -> Failure {
+    use ureq::Error::*;
+    match error {
+        StatusCode(400 | 401 | 403) => Failure::Permanent(
+            "the site refused the session cookie: it has probably expired. \
+             Copy a fresh one (README.md, \"Fetching inputs\"), or use --paste"
+                .into(),
+        ),
+        StatusCode(404) => Failure::Business("the site has no input for that day yet".into()),
+        StatusCode(code @ (429 | 500..)) => {
+            Failure::Transient(format!("the site answered {code}; try again later"))
+        }
+        StatusCode(code) => Failure::Permanent(format!("the site answered {code}")),
+        e @ (Io(_) | Timeout(_) | HostNotFound | ConnectionFailed | BodyStalled) => {
+            Failure::Transient(format!("fetching the input failed: {e}; try again later"))
+        }
+        other => Failure::Permanent(format!("fetching the input failed: {other}")),
+    }
 }
 
 fn session_cookie() -> Result<String, String> {
@@ -146,7 +154,33 @@ fn shown(path: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalise;
+    use super::{Failure, classify, normalise};
+
+    fn code(error: ureq::Error) -> u8 {
+        classify(error).code()
+    }
+
+    #[test]
+    fn a_failed_request_is_classed_by_what_will_fix_it() {
+        use ureq::Error::*;
+        assert_eq!(code(StatusCode(400)), 2);
+        assert_eq!(code(StatusCode(401)), 2);
+        assert_eq!(code(StatusCode(403)), 2);
+        assert_eq!(code(StatusCode(404)), 1);
+        assert_eq!(code(StatusCode(429)), 75);
+        assert_eq!(code(StatusCode(500)), 75);
+        assert_eq!(code(StatusCode(503)), 75);
+        assert_eq!(code(StatusCode(418)), 2);
+        assert_eq!(code(HostNotFound), 75);
+        assert_eq!(code(ConnectionFailed), 75);
+        assert_eq!(code(BodyStalled), 75);
+        assert_eq!(code(Io(std::io::Error::other("reset"))), 75);
+        assert_eq!(code(BadUri("x".into())), 2);
+        assert_eq!(code(RequireHttpsOnly("x".into())), 2);
+        assert!(
+            matches!(classify(StatusCode(401)), Failure::Permanent(m) if m.contains("--paste"))
+        );
+    }
 
     #[test]
     fn line_ends_are_unix_with_one_at_the_end() {

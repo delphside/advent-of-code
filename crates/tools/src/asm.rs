@@ -39,7 +39,9 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), Failure> {
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     if !status.success() {
-        return Err(Failure::Business(format!("the build of {package} failed")));
+        return Err(Failure::Unexpected(format!(
+            "the build of {package} failed"
+        )));
     }
     let text = fs::read_to_string(&listing).map_err(|e| {
         format!(

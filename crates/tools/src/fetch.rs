@@ -11,12 +11,13 @@ use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::failure::Failure;
 use crate::{Day, calendar};
 
 /// Says who is asking, as the site asks of automated tools.
 const USER_AGENT: &str = "github.com/delphside/advent-of-code (aoc tool)";
 
-pub fn input(day: &Day, paste: bool) -> Result<(), String> {
+pub fn input(day: &Day, paste: bool) -> Result<(), Failure> {
     let path = day.input_path();
     if path.exists() {
         println!("input: already at {}", shown(&path));
@@ -29,7 +30,9 @@ pub fn input(day: &Day, paste: bool) -> Result<(), String> {
     };
     let text = normalise(&text);
     if text.trim().is_empty() {
-        return Err("the input is empty; nothing written".into());
+        return Err(Failure::Business(
+            "the input is empty; nothing written".into(),
+        ));
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -39,17 +42,17 @@ pub fn input(day: &Day, paste: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn from_site(day: &Day) -> Result<String, String> {
+fn from_site(day: &Day) -> Result<String, Failure> {
     let opens = calendar::opens(day.year, day.day);
     let wait = opens - calendar::now().seconds;
     if wait > 0 {
-        return Err(format!(
+        return Err(Failure::Business(format!(
             "{} day {} opens in {}h {}m (05:00 UTC)",
             day.year,
             day.day,
             wait / 3600,
             wait % 3600 / 60
-        ));
+        )));
     }
     let cookie = session_cookie()?;
     let url = format!(
@@ -61,18 +64,26 @@ fn from_site(day: &Day) -> Result<String, String> {
         .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|e| match e {
-            ureq::Error::StatusCode(400 | 401 | 403) => {
+            ureq::Error::StatusCode(400 | 401 | 403) => Failure::Permanent(
                 "the site refused the session cookie: it has probably expired. \
                  Copy a fresh one (README.md, \"Fetching inputs\"), or use --paste"
-                    .to_string()
+                    .into(),
+            ),
+            ureq::Error::StatusCode(404) => {
+                Failure::Business("the site has no input for that day yet".into())
             }
-            ureq::Error::StatusCode(404) => "the site has no input for that day yet".to_string(),
-            other => format!("fetching the input failed: {other}"),
+            ureq::Error::StatusCode(code @ (429 | 500..)) => {
+                Failure::Transient(format!("the site answered {code}; try again later"))
+            }
+            ureq::Error::StatusCode(code) => {
+                Failure::Permanent(format!("the site answered {code}"))
+            }
+            other => Failure::Transient(format!("fetching the input failed: {other}")),
         })?;
     response
         .body_mut()
         .read_to_string()
-        .map_err(|e| format!("reading the input failed: {e}"))
+        .map_err(|e| Failure::Transient(format!("reading the input failed: {e}")))
 }
 
 fn session_cookie() -> Result<String, String> {

@@ -7,12 +7,13 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::failure::Failure;
 use crate::{Day, root};
 
 /// Builds the day's binary as the release build does, link-time
 /// optimisation included, and prints the day's own functions, or those whose
 /// name contains `name`.
-pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
+pub fn show(day: &Day, name: Option<&str>) -> Result<(), Failure> {
     let target = root().join("target/asm");
     let listing = target.join(format!("{}.s", day.crate_name()));
     let package = day.package();
@@ -38,7 +39,7 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     if !status.success() {
-        return Err(format!("the build of {package} failed"));
+        return Err(Failure::Business(format!("the build of {package} failed")));
     }
     let text = fs::read_to_string(&listing).map_err(|e| {
         format!(
@@ -47,23 +48,23 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
         )
     })?;
     if !text.contains(",@function") {
-        return Err(format!(
+        return Err(Failure::Permanent(format!(
             "{} marks no functions as Linux listings do: ./aoc asm reads only \
              those, as on WSL",
             listing.display()
-        ));
+        )));
     }
     let own = format!("{}::", day.crate_name());
     let keep = |f: &str| f.contains(&own) && name.is_none_or(|n| f.contains(n));
     let shown = annotate(&text, &keep, &mut SourceFiles::new(root()));
     if shown.is_empty() {
-        return Err(match name {
+        return Err(Failure::Business(match name {
             Some(name) => format!(
                 "no function of {package} has {name} in its name; a very small one \
                  may have been inlined into its caller"
             ),
             None => format!("{package} has no functions of its own"),
-        });
+        }));
     }
     // A reader such as `less` may close the pipe early; that is not an error.
     let _ = std::io::stdout().lock().write_all(shown.as_bytes());

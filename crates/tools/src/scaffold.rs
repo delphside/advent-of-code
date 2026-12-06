@@ -12,7 +12,7 @@ pub fn day(day: &Day) -> Result<(), String> {
         println!("crate: already at {}", dir.display());
         return Ok(());
     }
-    let library = day.package().replace('-', "_");
+    let library = day.crate_name();
     write(&dir.join("Cargo.toml"), &cargo_toml(&day.package()))?;
     write(&dir.join("src/main.rs"), &main_rs(&library))?;
     write(&dir.join("src/lib.rs"), LIB_RS)?;

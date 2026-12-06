@@ -198,10 +198,11 @@ standard input when something is piped in.
 
 ## Reading the assembly
 
-`./aoc asm DAY` shows the assembly the optimiser made of the day's library.
-Each run of instructions is headed by the Rust line it came from, so inlined
-code shows where it came from too. A name after the day keeps only the
-functions whose name contains it, such as `./aoc asm 1 part2`. Pipe it to
+`./aoc asm DAY` shows the assembly of the day's own functions as the release
+binary runs them, after link-time optimisation has inlined code from `aoc`,
+utils and the standard library. Each run of instructions is headed by the Rust
+line it came from, inlined lines included. A name after the day keeps only
+the functions whose name contains it, such as `./aoc asm 1 part1`. Pipe it to
 `less` for a long day.
 
 ```text
@@ -212,13 +213,19 @@ functions whose name contains it, such as `./aoc asm 1 part2`. Pipe it to
         inc	word ptr [rsp + 2*rdi + 2032]
 ```
 
-It builds the release profile in `target/asm`, so the normal build is not
-rebuilt, with one codegen unit and line tables added. That is what
-`cargo rustc --release --lib -p aocYYYY-dayNN -- --emit asm -C
-codegen-units=1 -C debuginfo=line-tables-only` does by hand, with Intel
-syntax on x86. Line tables should not change the code. Lines from the standard
+It builds in `target/asm`, so the normal build is not rebuilt, with one
+codegen unit and line tables added, which should not change the code. By hand
+that is:
+
+```sh
+cargo rustc --release -p aocYYYY-dayNN --bin aocYYYY-dayNN --target-dir target/asm \
+    -- --emit asm -C codegen-units=1 -C debuginfo=line-tables-only
+```
+
+with `-C llvm-args=-x86-asm-syntax=intel` on x86. Lines from the standard
 library show their text where the `rust-src` component is installed
-(`rustup component add rust-src`), and only the file and line otherwise.
+(`rustup component add rust-src`), and only the file and line otherwise. It
+reads Linux listings only, as on WSL.
 
 ## Profiling
 

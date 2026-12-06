@@ -2,11 +2,14 @@
 
 mod asm;
 mod calendar;
+mod failure;
 mod fetch;
 mod scaffold;
 mod utils;
 
 use std::path::PathBuf;
+
+use failure::Failure;
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -27,15 +30,19 @@ usage: ./aoc <command> [DAY] [options]
                         back on it; --force allows a tag that does not follow the pin
   help                  show this
 
-  --year YEAR goes with any command; the default is AOC_YEAR, or this year.";
+  --year YEAR goes with any command; the default is AOC_YEAR, or this year.
+
+exit status: 0 done; 1 refused, or `utils check`'s answer no; 2 a setting,
+tool or file is missing or wrong; 64 a bad argument; 75 the site or network
+failed for now. run and test pass on cargo's own status.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match dispatch(args) {
         Ok(code) => code,
-        Err(message) => {
-            eprintln!("aoc: {message}");
-            ExitCode::from(2)
+        Err(failure) => {
+            eprintln!("aoc: {failure}");
+            ExitCode::from(failure.code())
         }
     }
 }
@@ -86,10 +93,10 @@ pub fn root() -> PathBuf {
     root.canonicalize().unwrap_or(root)
 }
 
-fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
+fn dispatch(args: Vec<String>) -> Result<ExitCode, Failure> {
     let (year, mut args) = take_year(args)?;
     if args.is_empty() {
-        return Err(USAGE.into());
+        return Err(Failure::Usage(USAGE.into()));
     }
     let command = args.remove(0);
     match command.as_str() {
@@ -97,7 +104,7 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
             let paste = take_flag(&mut args, "--paste");
             let day = parse_day(year, args.first())?;
             if args.len() > 1 {
-                return Err(format!("unexpected {}", args[1]));
+                return Err(unexpected(&args[1]));
             }
             // The crate first, so a day can be started before the input is out.
             if command == "start" {
@@ -146,7 +153,7 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
         "asm" => {
             let day = parse_day(year, args.first())?;
             if args.len() > 2 {
-                return Err(format!("unexpected {}", args[2]));
+                return Err(unexpected(&args[2]));
             }
             asm::show(&day, args.get(1).map(String::as_str))?;
             Ok(ExitCode::SUCCESS)
@@ -158,13 +165,13 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
             let (sub, expected) = match args.first().map(String::as_str) {
                 Some("local") => ("local", 2),
                 Some(sub @ ("status" | "check" | "pin")) => (sub, 1),
-                _ => return Err(usage()),
+                _ => return Err(Failure::Usage(usage())),
             };
             if args.len() > expected {
-                return Err(format!("unexpected {}", args[expected]));
+                return Err(unexpected(&args[expected]));
             }
             if force && sub != "pin" {
-                return Err("--force goes only with pin".into());
+                return Err(Failure::Usage("--force goes only with pin".into()));
             }
             match sub {
                 "status" => utils::status()?,
@@ -178,11 +185,15 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
             println!("{USAGE}");
             Ok(ExitCode::SUCCESS)
         }
-        other => Err(format!("unknown command {other}\n{USAGE}")),
+        other => Err(Failure::Usage(format!("unknown command {other}\n{USAGE}"))),
     }
 }
 
-fn status(mut command: Command) -> Result<ExitCode, String> {
+fn unexpected(arg: &str) -> Failure {
+    Failure::Usage(format!("unexpected {arg}"))
+}
+
+fn status(mut command: Command) -> Result<ExitCode, Failure> {
     command.current_dir(root());
     if let Some(aoc_root) = aoc_root() {
         command.env("AOC_ROOT", aoc_root);
@@ -195,7 +206,7 @@ fn status(mut command: Command) -> Result<ExitCode, String> {
     ))
 }
 
-fn take_year(mut args: Vec<String>) -> Result<(u32, Vec<String>), String> {
+fn take_year(mut args: Vec<String>) -> Result<(u32, Vec<String>), Failure> {
     let mut year = match std::env::var("AOC_YEAR") {
         Ok(y) => y
             .parse()
@@ -203,10 +214,12 @@ fn take_year(mut args: Vec<String>) -> Result<(u32, Vec<String>), String> {
         Err(_) => calendar::now().year,
     };
     if let Some(i) = args.iter().position(|a| a == "--year") {
-        let value = args.get(i + 1).ok_or("--year needs a year")?;
+        let value = args
+            .get(i + 1)
+            .ok_or(Failure::Usage("--year needs a year".into()))?;
         year = value
             .parse()
-            .map_err(|_| format!("{value} is not a year"))?;
+            .map_err(|_| Failure::Usage(format!("{value} is not a year")))?;
         args.drain(i..=i + 1);
     }
     Ok((year, args))
@@ -218,12 +231,14 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
     args.len() != before
 }
 
-fn parse_day(year: u32, arg: Option<&String>) -> Result<Day, String> {
-    let arg = arg.ok_or("which day?")?;
-    let day: u32 = arg.parse().map_err(|_| format!("{arg} is not a day"))?;
+fn parse_day(year: u32, arg: Option<&String>) -> Result<Day, Failure> {
+    let arg = arg.ok_or(Failure::Usage("which day?".into()))?;
+    let day: u32 = arg
+        .parse()
+        .map_err(|_| Failure::Usage(format!("{arg} is not a day")))?;
     let last = calendar::last_day(year);
     if !(1..=last).contains(&day) {
-        return Err(format!("{year} has days 1 to {last}"));
+        return Err(Failure::Business(format!("{year} has days 1 to {last}")));
     }
     Ok(Day { year, day })
 }

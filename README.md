@@ -23,8 +23,10 @@ inputs, creates a day's crate, runs it and checks its answers.
 Commit after each part, or more often, straight to `main`. Submit answers on
 the site by hand: nothing here submits.
 
-`./aoc help` lists the commands. `--year YEAR`, or `AOC_YEAR`, picks another
-year; the default is this year.
+`./aoc help` lists the commands and the exit statuses, which follow the
+programme's scheme: `1` a refusal or a *no*, `2` something missing or wrong in
+the setup, `64` a bad argument, `75` the site or network failing for now.
+`--year YEAR`, or `AOC_YEAR`, picks another year; the default is this year.
 
 ## The layout
 
@@ -144,8 +146,9 @@ days' `Cargo.toml` together. `pin` changes nothing, and says why, when:
 - its commit has no `vX.Y.Z` tag matching the `version` in `utils/Cargo.toml`;
 - that tag is not on GitHub at that commit, as cargo fetches the pin from
   there (`pin` asks GitHub, so it needs the network);
-- the tag is not a later version than the pin, as when `utils/` is behind
-  after a pull that moved the pin (run `git submodule update`);
+- the tag is not a later version than the pin: after a pull that moved the
+  pin, `utils/` is behind and `git submodule update` brings it up; where only
+  the pin moved, `pin` says how to check `utils/` out at it;
 - the tag's commit does not include the pinned one, as for a release made on
   a branch off it; `pin --force` pins it anyway, and pins an earlier tag too;
 - a day names utils by hand rather than with one of the two lines above. A day

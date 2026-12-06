@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::failure::Failure;
 use crate::{Day, root};
 
 /// A day's dependency line when it uses the pin.
@@ -102,14 +103,8 @@ pub fn status() -> Result<(), String> {
             if submodule_dirty(&root)? {
                 notes.push("uncommitted or untracked files".to_string());
             }
-            if let Some(link) = recorded(&root)
-                && link != head
-            {
-                notes.push(format!(
-                    "the repository records {}; commit `utils` with a local day so CI \
-                     builds this one",
-                    short(&link)
-                ));
+            if let Some(note) = recorded_note(&root, &head)? {
+                notes.push(note);
             }
             let notes = if notes.is_empty() {
                 String::new()
@@ -148,6 +143,26 @@ pub fn status() -> Result<(), String> {
     Ok(())
 }
 
+/// What to say when the repository records another commit than utils/'s.
+fn recorded_note(root: &Path, head: &str) -> Result<Option<String>, String> {
+    let Some(link) = recorded(root).filter(|link| link != head) else {
+        return Ok(None);
+    };
+    let local = days(root)?.iter().any(|(_, uses)| *uses == Uses::Local);
+    let advice = if is_ancestor(root, head, &link) {
+        "utils/ is behind it, as after a pull: run `git submodule update`"
+    } else if local {
+        "commit `utils` with the local day so CI builds this one"
+    } else {
+        "utils/ has moved from it: `./aoc utils local DAY` to build a day against \
+         utils/, or `./aoc utils pin` once it is tagged"
+    };
+    Ok(Some(format!(
+        "the repository records {}; {advice}",
+        short(&link)
+    )))
+}
+
 /// Whether the commit the repository records for utils/ is the pinned one.
 #[derive(Debug, PartialEq)]
 enum Step {
@@ -159,11 +174,12 @@ enum Step {
 
 /// Fails when the commit recorded for utils/ is not the pinned one, unless a
 /// day is local. CI runs it.
-pub fn check() -> Result<(), String> {
+pub fn check() -> Result<(), Failure> {
     match in_step(&root())? {
         Step::Same => println!("utils: the recorded commit is the pin"),
         Step::Local => println!("utils: a day is local, so the recorded commit is not checked"),
-        Step::Apart(problem) => return Err(problem),
+        // The answer no, which CI stops on.
+        Step::Apart(problem) => return Err(Failure::Business(problem)),
     }
     Ok(())
 }
@@ -195,14 +211,7 @@ fn in_step(root: &Path) -> Result<Step, String> {
     if recorded.starts_with(&pinned) || pinned.starts_with(&recorded) {
         return Ok(Step::Same);
     }
-    let checkout = match &pin {
-        Pin::Tag(tag) => tag.clone(),
-        Pin::Rev(rev) => rev.clone(),
-    };
-    let to_pin = format!(
-        "check utils/ out at the pin and record it: `git -C utils fetch --tags && \
-         git -C utils checkout {checkout}`, then `git add utils`"
-    );
+    let to_pin = to_pin_advice(&pin);
     let to_utils = "move the pin to utils/: `./aoc utils pin`".to_string();
     let remedy = if is_ancestor(root, &recorded, &pinned) {
         to_pin
@@ -219,6 +228,18 @@ fn in_step(root: &Path) -> Result<Step, String> {
         "the repository records utils commit {}, but {pin_is}: {remedy}",
         short(&recorded)
     )))
+}
+
+/// How to bring utils/ and the commit the repository records to the pin.
+fn to_pin_advice(pin: &Pin) -> String {
+    let checkout = match pin {
+        Pin::Tag(tag) => tag,
+        Pin::Rev(rev) => rev,
+    };
+    format!(
+        "check utils/ out at the pin and record it: `git -C utils fetch --tags && \
+         git -C utils checkout {checkout}`, then `git add utils`"
+    )
 }
 
 /// Whether utils/ has both commits and `older` is an ancestor of `newer`.
@@ -260,16 +281,14 @@ fn switch_local(root: &Path, day_dir: &Path, number: u32) -> Result<(), String> 
 
 /// Moves the pin to the semver tag on the submodule's commit and switches
 /// every day back to it. `force` allows a tag that does not follow the pin.
-pub fn pin(force: bool) -> Result<(), String> {
+pub fn pin(force: bool) -> Result<(), Failure> {
     pin_at(&root(), force)
 }
 
-fn pin_at(root: &Path, force: bool) -> Result<(), String> {
+fn pin_at(root: &Path, force: bool) -> Result<(), Failure> {
     let head = submodule_head(root)?;
     if submodule_dirty(root)? {
-        return Err(
-            "utils/ has uncommitted or untracked files: commit them and push, then pin".into(),
-        );
+        return refuse("utils/ has uncommitted or untracked files: commit them and push, then pin");
     }
     let package = package_version(&read(&root.join("utils/Cargo.toml"))?)?;
     let tags = head_tags(root)?;
@@ -283,7 +302,7 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
             remote_tag(root, &tag)?
         };
         if let Some(at) = elsewhere {
-            return Err(format!(
+            return refuse(format!(
                 "utils/ commit {} has no vX.Y.Z tag, and {tag}, the version in \
                  utils/Cargo.toml, is the tag of commit {}. {}",
                 short(&head),
@@ -291,7 +310,7 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
                 taken_advice(root, &tag)?
             ));
         }
-        return Err(format!(
+        return refuse(format!(
             "utils/ commit {} has no vX.Y.Z tag. Set the version in utils/Cargo.toml if \
              it has not moved since the last tag, commit, then: git -C utils tag -a {tag} \
              -m {tag} && git -C utils push origin HEAD:main {tag}",
@@ -300,7 +319,7 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
     }
     if !tags.contains(&package) {
         let names: Vec<String> = tags.iter().map(|v| v.tag()).collect();
-        return Err(format!(
+        return refuse(format!(
             "utils/ commit {} is tagged {}, but utils/Cargo.toml says version {}",
             short(&head),
             names.join(", "),
@@ -312,7 +331,7 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
     match remote_tag(root, &tag)? {
         Some(commit) if commit == head => {}
         Some(commit) => {
-            return Err(format!(
+            return refuse(format!(
                 "the remote's {tag} is on commit {}, not utils/'s {}. {}",
                 short(&commit),
                 short(&head),
@@ -320,7 +339,7 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
             ));
         }
         None => {
-            return Err(format!(
+            return refuse(format!(
                 "tag {tag} is not on utils/'s remote: git -C utils push origin {tag}"
             ));
         }
@@ -333,20 +352,28 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
         if let Pin::Tag(old_tag) = &old
             && Version::from_tag(old_tag).is_none_or(|old| old >= version)
         {
-            return Err(format!(
-                "{tag} does not follow the pin {old_tag}: if utils/ is behind after a \
-                 pull, run `git submodule update`; otherwise tag a later version, or \
-                 `./aoc utils pin --force` to pin {tag} anyway"
+            let behind =
+                recorded(root).is_some_and(|link| link != head && is_ancestor(root, &head, &link));
+            let advice = if behind {
+                "utils/ is behind the commit the repository records, as after a pull: \
+                 run `git submodule update`"
+                    .to_string()
+            } else {
+                format!("if the pin is right, {}", to_pin_advice(&old))
+            };
+            return refuse(format!(
+                "{tag} does not follow the pin {old_tag}: {advice}; otherwise tag a later \
+                 version, or `./aoc utils pin --force` to pin {tag} anyway"
             ));
         }
         if !known(root, &old.git_name()) {
-            return Err(format!(
+            return refuse(format!(
                 "utils/ does not have the pin {}: git -C utils fetch --tags, then pin",
                 old.shown()
             ));
         }
         if !descends(root, &old.git_name()) {
-            return Err(format!(
+            return refuse(format!(
                 "{tag} does not include the pin {}, as from a branch off it: \
                  `./aoc utils pin --force` to pin {tag} anyway",
                 old.shown()
@@ -361,7 +388,7 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
         .map(|(dir, _)| dir.clone())
         .collect();
     if !other.is_empty() {
-        return Err(edited_by_hand(root, &other));
+        return refuse(edited_by_hand(root, &other));
     }
     if !same {
         write(&manifest, &set_pin(&text, &tag)?)?;
@@ -387,6 +414,11 @@ fn pin_at(root: &Path, force: bool) -> Result<(), String> {
          and the days' Cargo.toml together"
     );
     Ok(())
+}
+
+/// `pin` refuses: a rule stops it, and the message says what to do.
+fn refuse<T>(message: impl Into<String>) -> Result<T, Failure> {
+    Err(Failure::Business(message.into()))
 }
 
 /// What to do when the version's tag is on another commit. A tag may move
@@ -954,10 +986,15 @@ mod tests {
         let s = Scratch::new("refuse");
         switch_local(&s.root, &s.day(1), 1).unwrap();
         fs::write(s.utils().join("notes.txt"), "x").unwrap();
-        assert!(pin_at(&s.root, false).unwrap_err().contains("untracked"));
+        assert!(
+            pin_at(&s.root, false)
+                .unwrap_err()
+                .to_string()
+                .contains("untracked")
+        );
         fs::remove_file(s.utils().join("notes.txt")).unwrap();
         s.commit("0.2.0");
-        let error = pin_at(&s.root, false).unwrap_err();
+        let error = pin_at(&s.root, false).unwrap_err().to_string();
         assert!(
             error.contains("no vX.Y.Z tag") && error.contains("tag -a v0.2.0"),
             "{error}"
@@ -966,6 +1003,7 @@ mod tests {
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
+                .to_string()
                 .contains("says version 0.2.0")
         );
         git_in(&s.utils(), &["tag", "-d", "v0.3.0"]);
@@ -973,10 +1011,52 @@ mod tests {
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
+                .to_string()
                 .contains("push origin v0.2.0")
         );
         assert_eq!(s.pin(), tag("v0.1.0"));
         assert_eq!(s.uses(1), Uses::Local);
+    }
+
+    #[test]
+    fn pin_refusal_tells_a_pull_from_a_pin_ahead_of_the_recorded_commit() {
+        let s = Scratch::new("pull");
+        let first = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        s.release("0.2.0");
+        pin_at(&s.root, false).unwrap();
+        record_utils(&s);
+        // As after a pull: the pin and the recorded commit moved, utils/ did not.
+        git_in(&s.utils(), &["checkout", "-q", &first]);
+        let refusal = pin_at(&s.root, false).unwrap_err();
+        assert_eq!(refusal.code(), 1);
+        let refusal = refusal.to_string();
+        assert!(refusal.contains("run `git submodule update`"), "{refusal}");
+        // Only the pin moved: the recorded commit is behind it too.
+        record_utils(&s);
+        let refusal = pin_at(&s.root, false).unwrap_err().to_string();
+        assert!(
+            refusal.contains("git -C utils checkout v0.2.0"),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("git submodule update"), "{refusal}");
+    }
+
+    #[test]
+    fn recorded_note_says_what_to_do_for_each_way_utils_differs() {
+        let s = Scratch::new("note");
+        let first = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        record_utils(&s);
+        assert_eq!(recorded_note(&s.root, &first).unwrap(), None);
+        s.commit("0.1.1");
+        let head = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        let note = recorded_note(&s.root, &head).unwrap().unwrap();
+        assert!(note.contains("./aoc utils local DAY"), "{note}");
+        switch_local(&s.root, &s.day(1), 1).unwrap();
+        let note = recorded_note(&s.root, &head).unwrap().unwrap();
+        assert!(note.contains("commit `utils` with the local day"), "{note}");
+        record_utils(&s);
+        let note = recorded_note(&s.root, &first).unwrap().unwrap();
+        assert!(note.contains("run `git submodule update`"), "{note}");
     }
 
     #[test]
@@ -989,6 +1069,7 @@ mod tests {
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
+                .to_string()
                 .contains("does not follow")
         );
         assert_eq!(s.pin(), tag("v0.2.0"));
@@ -1007,6 +1088,7 @@ mod tests {
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
+                .to_string()
                 .contains("does not include")
         );
         pin_at(&s.root, true).unwrap();
@@ -1029,7 +1111,7 @@ mod tests {
         let s = Scratch::new("taken");
         s.release("0.2.0");
         s.commit("0.2.0");
-        let error = pin_at(&s.root, false).unwrap_err();
+        let error = pin_at(&s.root, false).unwrap_err().to_string();
         assert!(error.contains("is the tag of commit"), "{error}");
         assert!(error.contains("tag -f -a v0.2.0"), "{error}");
         git_in(&s.utils(), &["tag", "-f", "-a", "v0.2.0", "-m", "v0.2.0"]);
@@ -1037,7 +1119,7 @@ mod tests {
         pin_at(&s.root, false).unwrap();
         assert_eq!(s.pin(), tag("v0.2.0"));
         s.commit("0.2.0");
-        let error = pin_at(&s.root, false).unwrap_err();
+        let error = pin_at(&s.root, false).unwrap_err().to_string();
         assert!(error.contains("v0.2.0 is the pin, so it stays"), "{error}");
         assert!(!error.contains("tag -f"), "{error}");
     }
@@ -1049,7 +1131,7 @@ mod tests {
         let at = git_in(&s.utils(), &["rev-parse", "HEAD"]);
         git_in(&s.utils(), &["tag", "-d", "v0.2.0"]);
         s.commit("0.2.0");
-        let error = pin_at(&s.root, false).unwrap_err();
+        let error = pin_at(&s.root, false).unwrap_err().to_string();
         assert!(
             error.contains(&format!("is the tag of commit {}", short(&at))),
             "{error}"
@@ -1064,7 +1146,7 @@ mod tests {
         git_in(&s.utils(), &["tag", "-d", "v0.2.0"]);
         s.commit("0.2.0");
         git_in(&s.utils(), &["tag", "v0.2.0"]);
-        let error = pin_at(&s.root, false).unwrap_err();
+        let error = pin_at(&s.root, false).unwrap_err().to_string();
         assert!(
             error.contains("the remote's v0.2.0 is on commit"),
             "{error}"
@@ -1080,6 +1162,7 @@ mod tests {
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
+                .to_string()
                 .contains("does not follow")
         );
         pin_at(&s.root, true).unwrap();
@@ -1093,7 +1176,7 @@ mod tests {
         let hand = DAY.replace(PINNED, r#"srm-utils = { path = "../../utils/" }"#);
         fs::write(s.day(2).join("Cargo.toml"), &hand).unwrap();
         s.release("0.2.0");
-        let error = pin_at(&s.root, false).unwrap_err();
+        let error = pin_at(&s.root, false).unwrap_err().to_string();
         assert!(error.contains("2026/day02"), "{error}");
         assert_eq!(s.pin(), tag("v0.1.0"));
         assert_eq!(s.uses(1), Uses::Local);
@@ -1117,6 +1200,7 @@ mod tests {
         assert!(
             pin_at(&s.root, false)
                 .unwrap_err()
+                .to_string()
                 .starts_with("utils/ is empty")
         );
         assert_eq!(s.uses(1), Uses::Pin);

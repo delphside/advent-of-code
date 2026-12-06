@@ -1,5 +1,6 @@
 //! The `aoc` command, run through `./aoc` at the workspace root.
 
+mod asm;
 mod calendar;
 mod fetch;
 mod scaffold;
@@ -16,6 +17,9 @@ usage: ./aoc <command> [DAY] [options]
   run DAY [OPTIONS]     run the day in release mode; OPTIONS are the day's own:
                         --part N, --example N, --input [PATH], --runs N
   test [DAY]            run the tests, the input regression included
+  asm DAY [NAME]        show the day's optimised assembly, each run of
+                        instructions headed by its Rust line; NAME keeps only
+                        the functions whose name contains it
   utils status          show the utils pin, utils/'s commit and the local days
   utils check           fail if the commit recorded for utils/ is not the pin
   utils local DAY       build that day alone against the utils/ working copy
@@ -133,6 +137,14 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
             }
             cargo.args(["--release", "--", "--include-ignored"]);
             status(cargo)
+        }
+        "asm" => {
+            let day = parse_day(year, args.first())?;
+            if args.len() > 2 {
+                return Err(format!("unexpected {}", args[2]));
+            }
+            asm::show(&day, args.get(1).map(String::as_str))?;
+            Ok(ExitCode::SUCCESS)
         }
         "utils" => {
             let force = take_flag(&mut args, "--force");

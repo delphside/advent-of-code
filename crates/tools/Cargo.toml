@@ -2,11 +2,12 @@
 name = "tools"
 version = "0.1.0"
 edition.workspace = true
-description = "The aoc command: start, fetch, run and test a day"
+description = "The aoc command: start, fetch, run, test and inspect a day"
 
 [[bin]]
 name = "aoc"
 path = "src/main.rs"
 
 [dependencies]
+rustc-demangle = "0.1"
 ureq = "3"

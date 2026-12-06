@@ -13,9 +13,10 @@ impl<const N: usize, T: Ord + Copy + Default> Top<N, T> {
     pub(crate) fn add(&mut self, mut t: T) {
         for i in 0..N {
             if t > self.data[i] {
-                for j in i..N {
-                    mem::swap(&mut self.data[j], &mut t)
+                for item in self.data.iter_mut().take(N).skip(i) {
+                    mem::swap(item, &mut t)
                 }
+                break;
             }
         }
     }

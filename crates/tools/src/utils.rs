@@ -120,6 +120,12 @@ pub fn status() -> Result<(), String> {
         }
         Err(e) => println!("utils/:  {e}"),
     }
+    match in_step(&root) {
+        Ok(Step::Same) => {}
+        Ok(Step::Local) => {}
+        Ok(Step::Apart(problem)) => println!("OUT OF STEP: {problem}"),
+        Err(e) => println!("in step?  cannot tell: {e}"),
+    }
     let days = days(&root)?;
     let named = |want: Uses| -> Vec<String> {
         days.iter()
@@ -140,6 +146,57 @@ pub fn status() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Whether the commit the repository records for utils/ is the pinned one.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Same,
+    /// A day is local, so the recorded commit may be ahead of the pin.
+    Local,
+    Apart(String),
+}
+
+/// Fails when the commit recorded for utils/ is not the pinned one, unless a
+/// day is local. CI runs it.
+pub fn check() -> Result<(), String> {
+    match in_step(&root())? {
+        Step::Same => println!("utils: the recorded commit is the pin"),
+        Step::Local => println!("utils: a day is local, so the recorded commit is not checked"),
+        Step::Apart(problem) => return Err(problem),
+    }
+    Ok(())
+}
+
+fn in_step(root: &Path) -> Result<Step, String> {
+    if days(root)?.iter().any(|(_, uses)| *uses == Uses::Local) {
+        return Ok(Step::Local);
+    }
+    let recorded = recorded(root).ok_or("the repository records no commit for utils/")?;
+    let pin = read_pin(&read(&root.join("Cargo.toml"))?)?;
+    let pinned = match &pin {
+        Pin::Rev(rev) if known(root, rev) => {
+            git(root, &["rev-parse", &format!("{rev}^{{commit}}")])?
+        }
+        Pin::Rev(rev) => rev.clone(),
+        Pin::Tag(tag) if known(root, &pin.git_name()) => {
+            git(root, &["rev-parse", &format!("refs/tags/{tag}^{{commit}}")])?
+        }
+        Pin::Tag(tag) => remote_tag(root, tag)?.ok_or(format!(
+            "the pin {tag} is neither in utils/ nor on its remote"
+        ))?,
+    };
+    if recorded.starts_with(&pinned) || pinned.starts_with(&recorded) {
+        return Ok(Step::Same);
+    }
+    Ok(Step::Apart(format!(
+        "the repository records utils commit {}, but the pin {} is commit {}: if \
+         utils/ moved on, run `./aoc utils pin`; if the pin moved, run \
+         `git submodule update` and `git add utils`",
+        short(&recorded),
+        pin.shown(),
+        short(&pinned)
+    )))
 }
 
 /// Switches one day to the submodule's working copy.
@@ -718,6 +775,49 @@ mod tests {
 
     fn tag(name: &str) -> Pin {
         Pin::Tag(name.into())
+    }
+
+    /// Makes the scratch root a repository recording utils/ at its HEAD.
+    fn record_utils(s: &Scratch) {
+        let _ = git_in(&s.root, &["init", "-q"]);
+        let head = git_in(&s.utils(), &["rev-parse", "HEAD"]);
+        git_in(
+            &s.root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{head},utils"),
+            ],
+        );
+    }
+
+    #[test]
+    fn in_step_compares_the_recorded_commit_with_the_pin_unless_a_day_is_local() {
+        let s = Scratch::new("step");
+        record_utils(&s);
+        assert_eq!(in_step(&s.root).unwrap(), Step::Same);
+        s.release("0.2.0");
+        record_utils(&s);
+        let Step::Apart(problem) = in_step(&s.root).unwrap() else {
+            panic!("expected out of step");
+        };
+        assert!(problem.contains("the pin v0.1.0 is commit"), "{problem}");
+        assert!(problem.contains("./aoc utils pin"), "{problem}");
+        switch_local(&s.root, &s.day(1), 1).unwrap();
+        assert_eq!(in_step(&s.root).unwrap(), Step::Local);
+        pin_at(&s.root, false).unwrap();
+        assert_eq!(in_step(&s.root).unwrap(), Step::Same);
+    }
+
+    #[test]
+    fn in_step_finds_a_pin_tag_only_on_the_remote() {
+        let s = Scratch::new("step-remote");
+        record_utils(&s);
+        git_in(&s.utils(), &["tag", "-d", "v0.1.0"]);
+        assert_eq!(in_step(&s.root).unwrap(), Step::Same);
+        fs::write(s.root.join("Cargo.toml"), root_manifest("tag = \"v9.9.9\"")).unwrap();
+        assert!(in_step(&s.root).unwrap_err().contains("neither in utils/"));
     }
 
     #[test]

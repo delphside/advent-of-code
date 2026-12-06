@@ -17,3 +17,5 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The input tests are ignored: inputs are never committed.
       - run: cargo test --workspace
+      # The commit recorded for utils/ must be the pin, unless a day is local.
+      - run: ./aoc utils check

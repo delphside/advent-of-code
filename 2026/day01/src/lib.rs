@@ -5,6 +5,9 @@ use aoc::Answer;
 mod top;
 use top::Top;
 
+mod counter;
+use counter::Counter;
+
 pub fn part1(input: &str) -> Answer {
     let input = input.as_bytes();
     let id_length = {
@@ -28,7 +31,10 @@ pub fn part2(input: &str) -> Answer {
 
 aoc::tests!(part1, part2);
 
-fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
+fn solve_part1<const N: usize>(input: &[u8]) -> Answer
+where
+    [u8; N]: Default,
+{
     let mut hm = HashMap::<[u8; N], u16>::with_capacity(100);
     let mut i = 0;
     while i < input.len() {
@@ -38,13 +44,13 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
         i += N + 1;
     }
 
-    let mut top = Top::<3, (u16, [u8; N])>::new((0, [0; N]));
+    let mut top = Top::<3, Counter<[u8; N], u16>>::new();
     for (k, v) in hm.into_iter() {
-        top.add((v, k));
+        top.add(Counter::new(k, v));
     }
-    let k0 = parse_bytes(&top[0].1);
-    let k1 = parse_bytes(&top[1].1);
-    let k2 = parse_bytes(&top[2].1);
+    let k0 = parse_bytes(&top[0].item);
+    let k1 = parse_bytes(&top[1].item);
+    let k2 = parse_bytes(&top[2].item);
     let answer = k0 as u32 * k1 as u32 * k2 as u32;
     Answer::from(answer)
 }

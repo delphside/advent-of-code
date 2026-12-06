@@ -4,10 +4,10 @@ pub(crate) struct Top<const N: usize, T> {
     data: [T; N],
 }
 
-impl<const N: usize, T: Ord + Copy> Top<N, T> {
-    pub(crate) fn new(initial: T) -> Self {
+impl<const N: usize, T: Ord + Copy + Default> Top<N, T> {
+    pub(crate) fn new() -> Self {
         Self {
-            data: [initial; N],
+            data: [T::default(); N],
         }
     }
     pub(crate) fn add(&mut self, mut t: T) {

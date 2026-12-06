@@ -157,9 +157,15 @@ once pinned.
 
 **Keeping them in step.** Unless a day is local, the commit this repository
 records for `utils` must be the pinned one. `./aoc utils check` fails when it
-is not, and CI runs it; `./aoc utils status` shows it too. Out of step after
-moving utils, run `./aoc utils pin`; after a pull that moved the pin, run
-`git submodule update` and `git add utils`.
+is not, and CI runs it; `./aoc utils status` shows it too. Both ask GitHub
+when utils/ lacks the pinned tag. Out of step after moving utils, run
+`./aoc utils pin`. Where the pin is ahead of the recorded commit, check utils/
+out at the pin and record it:
+
+```sh
+git -C utils fetch --tags && git -C utils checkout v0.2.4   # the pinned tag
+git add utils
+```
 
 `Cargo.lock` is not committed: the pin is in `Cargo.toml`.
 

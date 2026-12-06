@@ -64,16 +64,14 @@ fn from_site(day: &Day) -> Result<String, Failure> {
         .header("User-Agent", USER_AGENT)
         .call()
         .map_err(classify)?;
-    response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| Failure::Transient(format!("reading the input failed: {e}")))
+    response.body_mut().read_to_string().map_err(classify)
 }
 
-/// What a failed request means: the site refusing the cookie is permanent
-/// until it is renewed; the site busy or down, or the network failing on
-/// the way, may pass; anything else (a bad address, TLS or proxy settings)
-/// is wrong until fixed.
+/// What a failed request means, by docs/1.10's error types: the site
+/// refusing the cookie is permanent until it is renewed; the site busy or
+/// unreachable (429, 502 to 504), or the network failing on the way, may
+/// pass; any other answer is unexpected; anything else (a bad address, TLS
+/// or proxy settings, an oversized body) is wrong until fixed.
 fn classify(error: ureq::Error) -> Failure {
     use ureq::Error::*;
     match error {
@@ -83,10 +81,10 @@ fn classify(error: ureq::Error) -> Failure {
                 .into(),
         ),
         StatusCode(404) => Failure::Business("the site has no input for that day yet".into()),
-        StatusCode(code @ (429 | 500..)) => {
+        StatusCode(code @ (429 | 502..=504)) => {
             Failure::Transient(format!("the site answered {code}; try again later"))
         }
-        StatusCode(code) => Failure::Permanent(format!("the site answered {code}")),
+        StatusCode(code) => Failure::Unexpected(format!("the site answered {code}")),
         e @ (Io(_) | Timeout(_) | HostNotFound | ConnectionFailed | BodyStalled) => {
             Failure::Transient(format!("fetching the input failed: {e}; try again later"))
         }
@@ -168,9 +166,11 @@ mod tests {
         assert_eq!(code(StatusCode(403)), 2);
         assert_eq!(code(StatusCode(404)), 1);
         assert_eq!(code(StatusCode(429)), 75);
-        assert_eq!(code(StatusCode(500)), 75);
+        assert_eq!(code(StatusCode(500)), 70);
+        assert_eq!(code(StatusCode(502)), 75);
         assert_eq!(code(StatusCode(503)), 75);
-        assert_eq!(code(StatusCode(418)), 2);
+        assert_eq!(code(StatusCode(504)), 75);
+        assert_eq!(code(StatusCode(418)), 70);
         assert_eq!(code(HostNotFound), 75);
         assert_eq!(code(ConnectionFailed), 75);
         assert_eq!(code(BodyStalled), 75);

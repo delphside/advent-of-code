@@ -361,8 +361,10 @@ fn pin_at(root: &Path, force: bool) -> Result<(), Failure> {
         if let Pin::Tag(old_tag) = &old
             && Version::from_tag(old_tag).is_none_or(|old| old >= version)
         {
-            let behind =
-                recorded(root).is_some_and(|link| link != head && is_ancestor(root, &head, &link));
+            // A recorded commit utils/ has not fetched is one a pull brought.
+            let behind = recorded(root).is_some_and(|link| {
+                link != head && (!known(root, &link) || is_ancestor(root, &head, &link))
+            });
             let advice = if behind {
                 "utils/ is behind the commit the repository records, as after a pull: \
                  run `git submodule update`"
@@ -1079,6 +1081,24 @@ mod tests {
             "{refusal}"
         );
         assert!(!refusal.contains("git submodule update"), "{refusal}");
+        // A pull recorded a commit utils/ has not fetched.
+        record_unknown(&s);
+        let refusal = pin_at(&s.root, false).unwrap_err().to_string();
+        assert!(refusal.contains("run `git submodule update`"), "{refusal}");
+    }
+
+    /// Records for utils/ a commit utils/ does not have, as a pull can.
+    fn record_unknown(s: &Scratch) {
+        let _ = git_in(&s.root, &["init", "-q"]);
+        git_in(
+            &s.root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000,0123456789abcdef0123456789abcdef01234567,utils",
+            ],
+        );
     }
 
     #[test]
@@ -1096,6 +1116,9 @@ mod tests {
         assert!(note.contains("commit `utils` with the local day"), "{note}");
         record_utils(&s);
         let note = recorded_note(&s.root, &first).unwrap().unwrap();
+        assert!(note.contains("run `git submodule update`"), "{note}");
+        record_unknown(&s);
+        let note = recorded_note(&s.root, &head).unwrap().unwrap();
         assert!(note.contains("run `git submodule update`"), "{note}");
     }
 

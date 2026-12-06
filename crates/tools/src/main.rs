@@ -1,4 +1,8 @@
 //! The `aoc` command, run through `./aoc` at the workspace root.
+//!
+//! Exit statuses, by the programme's scheme (docs/1.10): 0 done, 1 refused
+//! or a *no*, 2 a setting or file wrong, 64 a bad argument, 70 a build, test
+//! or day failed unexpectedly, 75 try later, 128+N a signal. USAGE says more.
 
 mod asm;
 mod calendar;
@@ -34,8 +38,9 @@ usage: ./aoc <command> [DAY] [options]
 
 exit status: 0 done; 1 refused, a wrong answer, or `utils check`'s answer no;
 2 a setting, tool or file is missing or wrong; 64 a bad argument; 70 a build
-or test failed, or a day panicked; 75 the site or network failed for now, or
-the day is not open yet; 128+N stopped by signal N.";
+or test failed, a day panicked, or the site answered unexpectedly; 75 the site
+or network failed for now, or the day is not open yet; 128+N stopped by
+signal N.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -141,6 +146,9 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, Failure> {
             status(cargo)
         }
         "test" => {
+            if args.len() > 1 {
+                return Err(unexpected(&args[1]));
+            }
             let mut cargo = Command::new("cargo");
             cargo.arg("test");
             if let Some(day) = args.first() {
@@ -305,6 +313,7 @@ mod tests {
             "utils local",
             "utils check extra",
             "utils check --force",
+            "test 1 extra",
         ] {
             assert_eq!(kind(dispatch(args(line))), 64, "{line:?}");
         }

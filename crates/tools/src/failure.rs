@@ -19,7 +19,8 @@ pub enum Failure {
     /// The network or the site failed for now; a later try may work. Exit 75.
     Transient(String),
     /// Something that should not happen did: a build that broke, a failed
-    /// test or a panic in a day. Exit 70.
+    /// test, a panic in a day or an answer from the site it should not
+    /// give. Exit 70.
     Unexpected(String),
 }
 

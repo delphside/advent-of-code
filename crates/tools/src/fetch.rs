@@ -70,8 +70,8 @@ fn from_site(day: &Day) -> Result<String, Failure> {
 /// What a failed request means, by docs/1.10's error types: the site
 /// refusing the cookie is permanent until it is renewed; the site busy or
 /// unreachable (429, 502 to 504), or the network failing on the way, may
-/// pass; any other answer is unexpected; anything else (a bad address, TLS
-/// or proxy settings, an oversized body) is wrong until fixed.
+/// pass; any other answer, or a reply that cannot be read, is unexpected;
+/// anything else (a bad address, TLS or proxy settings) is wrong until fixed.
 fn classify(error: ureq::Error) -> Failure {
     use ureq::Error::*;
     match error {
@@ -87,6 +87,9 @@ fn classify(error: ureq::Error) -> Failure {
         StatusCode(code) => Failure::Unexpected(format!("the site answered {code}")),
         e @ (Io(_) | Timeout(_) | HostNotFound | ConnectionFailed | BodyStalled) => {
             Failure::Transient(format!("fetching the input failed: {e}; try again later"))
+        }
+        e @ (BodyExceedsLimit(_) | Protocol(_) | Decompress(..)) => {
+            Failure::Unexpected(format!("the site's reply could not be read: {e}"))
         }
         other => Failure::Permanent(format!("fetching the input failed: {other}")),
     }
@@ -175,6 +178,7 @@ mod tests {
         assert_eq!(code(ConnectionFailed), 75);
         assert_eq!(code(BodyStalled), 75);
         assert_eq!(code(Io(std::io::Error::other("reset"))), 75);
+        assert_eq!(code(BodyExceedsLimit(10)), 70);
         assert_eq!(code(BadUri("x".into())), 2);
         assert_eq!(code(RequireHttpsOnly("x".into())), 2);
         assert!(

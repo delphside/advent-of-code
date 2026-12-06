@@ -1,8 +1,9 @@
 //! The `aoc` command, run through `./aoc` at the workspace root.
 //!
 //! Exit statuses, by the programme's scheme (docs/1.10): 0 done, 1 refused
-//! or a *no*, 2 a setting or file wrong, 64 a bad argument, 70 a build, test
-//! or day failed unexpectedly, 75 try later, 128+N a signal. USAGE says more.
+//! or a *no*, 2 a setting, cookie or file wrong, 64 a bad argument, 70 a
+//! build, test, day or site failed unexpectedly, 75 try later, 128+N a
+//! signal. USAGE says more.
 
 mod asm;
 mod calendar;

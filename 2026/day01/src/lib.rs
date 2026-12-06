@@ -2,6 +2,9 @@ use std::collections::HashMap;
 
 use aoc::Answer;
 
+mod top;
+use top::Top;
+
 pub fn part1(input: &str) -> Answer {
     let input = input.as_bytes();
     let id_length = {
@@ -26,7 +29,7 @@ pub fn part2(input: &str) -> Answer {
 aoc::tests!(part1, part2);
 
 fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
-    let mut hm = HashMap::<[u8; N], u16>::new();
+    let mut hm = HashMap::<[u8; N], u16>::with_capacity(100);
     let mut i = 0;
     while i < input.len() {
         let mut key: [u8; N] = [0; N];
@@ -35,22 +38,13 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
         i += N + 1;
     }
 
-    let mut top3 = [([0; N], 0); 3];
+    let mut top = Top::<3, (u16, [u8; N])>::new((0, [0; N]));
     for (k, v) in hm.into_iter() {
-        if v > top3[0].1 {
-            top3[2] = top3[1];
-            top3[1] = top3[0];
-            top3[0] = (k, v);
-        } else if v > top3[1].1 {
-            top3[2] = top3[1];
-            top3[1] = (k, v);
-        } else if v > top3[2].1 {
-            top3[2] = (k, v);
-        }
+        top.add((v, k));
     }
-    let k0 = parse_bytes(&top3[0].0);
-    let k1 = parse_bytes(&top3[1].0);
-    let k2 = parse_bytes(&top3[2].0);
+    let k0 = parse_bytes(&top[0].1);
+    let k1 = parse_bytes(&top[1].1);
+    let k2 = parse_bytes(&top[2].1);
     let answer = k0 as u32 * k1 as u32 * k2 as u32;
     Answer::from(answer)
 }

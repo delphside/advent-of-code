@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use crate::{Day, root};
@@ -14,6 +14,7 @@ use crate::{Day, root};
 /// name contains `name`.
 pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
     let target = root().join("target/asm");
+    let listing = target.join(format!("{}.s", day.crate_name()));
     let package = day.package();
     let mut cargo = Command::new("cargo");
     cargo
@@ -25,7 +26,11 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
         // Line tables for every crate, not just the binary, so code inlined
         // from the day's library still names its lines.
         .env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
-        .args(["--", "--emit", "asm", "-C", "codegen-units=1"]);
+        .arg("--")
+        .arg("--emit")
+        // A path of its own: cargo's layout of target/ is not stable.
+        .arg(format!("asm={}", listing.display()))
+        .args(["-C", "codegen-units=1"]);
     if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
         cargo.args(["-C", "llvm-args=-x86-asm-syntax=intel"]);
     }
@@ -35,9 +40,12 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
     if !status.success() {
         return Err(format!("the build of {package} failed"));
     }
-    let listing = newest_listing(&target.join("release/deps"), &day.crate_name())?;
-    let text = fs::read_to_string(&listing)
-        .map_err(|e| format!("cannot read {}: {e}", listing.display()))?;
+    let text = fs::read_to_string(&listing).map_err(|e| {
+        format!(
+            "cannot read {}: {e}; if it was deleted, delete target/asm too",
+            listing.display()
+        )
+    })?;
     if !text.contains(",@function") {
         return Err(format!(
             "{} marks no functions as Linux listings do: ./aoc asm reads only \
@@ -60,21 +68,6 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
     // A reader such as `less` may close the pipe early; that is not an error.
     let _ = std::io::stdout().lock().write_all(shown.as_bytes());
     Ok(())
-}
-
-/// The `.s` file rustc wrote last for the crate `name`.
-fn newest_listing(deps: &Path, name: &str) -> Result<PathBuf, String> {
-    let prefix = format!("{name}-");
-    fs::read_dir(deps)
-        .map_err(|e| format!("cannot read {}: {e}", deps.display()))?
-        .filter_map(Result::ok)
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with(&prefix) && name.ends_with(".s")
-        })
-        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
-        .map(|e| e.path())
-        .ok_or(format!("rustc wrote no assembly for {name}"))
 }
 
 /// Reads source lines, once per file, for the comments.
@@ -344,26 +337,6 @@ aoc2026_day01::part2  (1 instruction)
             all.contains("core::panicking::panic  (1 instruction)"),
             "{all}"
         );
-    }
-
-    #[test]
-    fn newest_listing_takes_the_last_written_for_the_package() {
-        let dir = std::env::temp_dir().join(format!("aoc-asm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        for name in [
-            "aoc2026_day01-old.s",
-            "aoc2026_day02-x.s",
-            "aoc2026_day01-x.d",
-        ] {
-            fs::write(dir.join(name), "").unwrap();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        fs::write(dir.join("aoc2026_day01-new.s"), "").unwrap();
-        let found = newest_listing(&dir, "aoc2026_day01").unwrap();
-        assert_eq!(found, dir.join("aoc2026_day01-new.s"));
-        assert!(newest_listing(&dir, "aoc2026_day03").is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

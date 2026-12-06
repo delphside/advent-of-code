@@ -24,8 +24,10 @@ Commit after each part, or more often, straight to `main`. Submit answers on
 the site by hand: nothing here submits.
 
 `./aoc help` lists the commands and the exit statuses, which follow the
-programme's scheme: `1` a refusal or a *no*, `2` something missing or wrong in
-the setup, `64` a bad argument, `75` the site or network failing for now.
+programme's scheme: `1` a refusal, a wrong answer or a *no*, `2` something
+missing or wrong in the setup, `64` a bad argument, `70` a build or test that
+failed or a day that panicked, `75` the site or network failing for now, or a
+day not open yet. `run` and `test` map cargo's statuses the same way.
 `--year YEAR`, or `AOC_YEAR`, picks another year; the default is this year.
 
 ## The layout

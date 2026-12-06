@@ -18,6 +18,9 @@ pub enum Failure {
     Permanent(String),
     /// The network or the site failed for now; a later try may work. Exit 75.
     Transient(String),
+    /// Something that should not happen did: a build that broke, a failed
+    /// test or a panic in a day. Exit 70.
+    Unexpected(String),
 }
 
 impl Failure {
@@ -27,6 +30,7 @@ impl Failure {
             Failure::Usage(_) => 64,
             Failure::Permanent(_) => 2,
             Failure::Transient(_) => 75,
+            Failure::Unexpected(_) => 70,
         }
     }
 }
@@ -36,7 +40,8 @@ impl fmt::Display for Failure {
         let (Failure::Business(m)
         | Failure::Usage(m)
         | Failure::Permanent(m)
-        | Failure::Transient(m)) = self;
+        | Failure::Transient(m)
+        | Failure::Unexpected(m)) = self;
         f.write_str(m)
     }
 }
@@ -63,6 +68,7 @@ mod tests {
         assert_eq!(Failure::Usage("x".into()).code(), 64);
         assert_eq!(Failure::Permanent("x".into()).code(), 2);
         assert_eq!(Failure::Transient("x".into()).code(), 75);
+        assert_eq!(Failure::Unexpected("x".into()).code(), 70);
         assert_eq!(Failure::from("x"), Failure::Permanent("x".into()));
         assert_eq!(Failure::Usage("bad".into()).to_string(), "bad");
     }

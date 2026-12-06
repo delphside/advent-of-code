@@ -149,7 +149,7 @@ fn recorded_note(root: &Path, head: &str) -> Result<Option<String>, String> {
         return Ok(None);
     };
     let local = days(root)?.iter().any(|(_, uses)| *uses == Uses::Local);
-    let advice = if is_ancestor(root, head, &link) {
+    let advice = if !known(root, &link) || is_ancestor(root, head, &link) {
         "utils/ is behind it, as after a pull: run `git submodule update`"
     } else if local {
         "commit `utils` with the local day so CI builds this one"
@@ -175,23 +175,30 @@ enum Step {
 /// Fails when the commit recorded for utils/ is not the pinned one, unless a
 /// day is local. CI runs it.
 pub fn check() -> Result<(), Failure> {
-    match in_step(&root())? {
-        Step::Same => println!("utils: the recorded commit is the pin"),
-        Step::Local => println!("utils: a day is local, so the recorded commit is not checked"),
-        // The answer no, which CI stops on.
-        Step::Apart(problem) => return Err(Failure::Business(problem)),
-    }
+    println!("utils: {}", answer(in_step(&root())?)?);
     Ok(())
 }
 
-fn in_step(root: &Path) -> Result<Step, String> {
+/// `check`'s answer: yes, or the answer no as a business failure, which CI
+/// stops on.
+fn answer(step: Step) -> Result<&'static str, Failure> {
+    match step {
+        Step::Same => Ok("the recorded commit is the pin"),
+        Step::Local => Ok("a day is local, so the recorded commit is not checked"),
+        Step::Apart(problem) => Err(Failure::Business(problem)),
+    }
+}
+
+fn in_step(root: &Path) -> Result<Step, Failure> {
     if days(root)?.iter().any(|(_, uses)| *uses == Uses::Local) {
         return Ok(Step::Local);
     }
     if !root.join("utils/Cargo.toml").exists() {
         return Err("utils/ is empty: run `git submodule update --init`".into());
     }
-    let recorded = recorded(root).ok_or("the repository records no commit for utils/")?;
+    let recorded = recorded(root).ok_or(Failure::Permanent(
+        "the repository records no commit for utils/".into(),
+    ))?;
     let pin = read_pin(&read(&root.join("Cargo.toml"))?)?;
     // A tag utils/ already has wins over the remote's: a tag moved on the
     // remote while it was being placed is seen after `git -C utils fetch
@@ -204,9 +211,11 @@ fn in_step(root: &Path) -> Result<Step, String> {
         Pin::Tag(tag) if known(root, &pin.git_name()) => {
             git(root, &["rev-parse", &format!("refs/tags/{tag}^{{commit}}")])?
         }
-        Pin::Tag(tag) => remote_tag(root, tag)?.ok_or(format!(
-            "the pin {tag} is neither in utils/ nor on its remote"
-        ))?,
+        Pin::Tag(tag) => remote_tag(root, tag)?.ok_or_else(|| {
+            Failure::Permanent(format!(
+                "the pin {tag} is neither in utils/ nor on its remote"
+            ))
+        })?,
     };
     if recorded.starts_with(&pinned) || pinned.starts_with(&recorded) {
         return Ok(Step::Same);
@@ -248,18 +257,18 @@ fn is_ancestor(root: &Path, older: &str, newer: &str) -> bool {
 }
 
 /// Switches one day to the submodule's working copy.
-pub fn local(day: &Day) -> Result<(), String> {
+pub fn local(day: &Day) -> Result<(), Failure> {
     let root = root();
     switch_local(&root, &day.crate_dir(), day.day)
 }
 
-fn switch_local(root: &Path, day_dir: &Path, number: u32) -> Result<(), String> {
+fn switch_local(root: &Path, day_dir: &Path, number: u32) -> Result<(), Failure> {
     if !root.join("utils/Cargo.toml").exists() {
         return Err("utils/ is empty: run `git submodule update --init` first".into());
     }
     let manifest = day_dir.join("Cargo.toml");
     if !manifest.exists() {
-        return Err(format!(
+        return refuse(format!(
             "no crate at {}: run `./aoc start {number}` first",
             shown(root, day_dir)
         ));
@@ -267,7 +276,7 @@ fn switch_local(root: &Path, day_dir: &Path, number: u32) -> Result<(), String> 
     let text = read(&manifest)?;
     match uses(&text) {
         Uses::Local => println!("{} already uses utils/", shown(root, day_dir)),
-        Uses::None | Uses::Other => return Err(edited_by_hand(root, &[day_dir.to_path_buf()])),
+        Uses::None | Uses::Other => return refuse(edited_by_hand(root, &[day_dir.to_path_buf()])),
         Uses::Pin => {
             write(&manifest, &switch(&text, PINNED, LOCAL))?;
             println!(
@@ -578,7 +587,8 @@ fn head_tags(root: &Path) -> Result<Vec<Version>, String> {
 }
 
 /// The commit `tag` is on at utils/'s remote, if it is there. Asks the remote.
-fn remote_tag(root: &Path, tag: &str) -> Result<Option<String>, String> {
+fn remote_tag(root: &Path, tag: &str) -> Result<Option<String>, Failure> {
+    // Reaching the remote can fail for now; a later try may work.
     let listed = git(
         root,
         &[
@@ -587,7 +597,8 @@ fn remote_tag(root: &Path, tag: &str) -> Result<Option<String>, String> {
             "origin",
             &format!("refs/tags/{tag}*"),
         ],
-    )?;
+    )
+    .map_err(Failure::Transient)?;
     // An annotated tag is listed twice; its `^{}` line is the commit.
     let commit = |suffix: &str| {
         listed.lines().find_map(|line| {
@@ -876,7 +887,12 @@ mod tests {
         git_in(&s.utils(), &["tag", "-d", "v0.1.0"]);
         assert_eq!(in_step(&s.root).unwrap(), Step::Same);
         fs::write(s.root.join("Cargo.toml"), root_manifest("tag = \"v9.9.9\"")).unwrap();
-        assert!(in_step(&s.root).unwrap_err().contains("neither in utils/"));
+        assert!(
+            in_step(&s.root)
+                .unwrap_err()
+                .to_string()
+                .contains("neither in utils/")
+        );
     }
 
     #[test]
@@ -940,6 +956,29 @@ mod tests {
     }
 
     #[test]
+    fn check_answers_no_as_a_business_failure() {
+        assert!(answer(Step::Same).is_ok());
+        assert!(answer(Step::Local).is_ok());
+        assert_eq!(
+            answer(Step::Apart("apart".into())),
+            Err(Failure::Business("apart".into()))
+        );
+    }
+
+    #[test]
+    fn an_unreachable_remote_is_a_transient_failure() {
+        let s = Scratch::new("step-offline");
+        record_utils(&s);
+        git_in(&s.utils(), &["tag", "-d", "v0.1.0"]);
+        let gone = s.root.join("gone.git");
+        git_in(
+            &s.utils(),
+            &["remote", "set-url", "origin", gone.to_str().unwrap()],
+        );
+        assert!(matches!(in_step(&s.root), Err(Failure::Transient(_))));
+    }
+
+    #[test]
     fn in_step_says_when_utils_is_empty() {
         let s = Scratch::new("step-empty");
         record_utils(&s);
@@ -947,6 +986,7 @@ mod tests {
         assert!(
             in_step(&s.root)
                 .unwrap_err()
+                .to_string()
                 .contains("git submodule update --init")
         );
     }
@@ -1180,7 +1220,10 @@ mod tests {
         assert!(error.contains("2026/day02"), "{error}");
         assert_eq!(s.pin(), tag("v0.1.0"));
         assert_eq!(s.uses(1), Uses::Local);
-        assert!(switch_local(&s.root, &s.day(2), 2).is_err());
+        assert!(matches!(
+            switch_local(&s.root, &s.day(2), 2),
+            Err(Failure::Business(_))
+        ));
     }
 
     #[test]
@@ -1189,12 +1232,14 @@ mod tests {
         assert!(
             switch_local(&s.root, &s.day(3), 3)
                 .unwrap_err()
+                .to_string()
                 .contains("start 3")
         );
         fs::remove_file(s.utils().join("Cargo.toml")).unwrap();
         assert!(
             switch_local(&s.root, &s.day(1), 1)
                 .unwrap_err()
+                .to_string()
                 .contains("--init")
         );
         assert!(

@@ -8,9 +8,9 @@ mod scaffold;
 mod utils;
 
 use std::path::PathBuf;
+use std::process::{Command, ExitCode, ExitStatus};
 
 use failure::Failure;
-use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
 usage: ./aoc <command> [DAY] [options]
@@ -32,9 +32,10 @@ usage: ./aoc <command> [DAY] [options]
 
   --year YEAR goes with any command; the default is AOC_YEAR, or this year.
 
-exit status: 0 done; 1 refused, or `utils check`'s answer no; 2 a setting,
-tool or file is missing or wrong; 64 a bad argument; 75 the site or network
-failed for now. run and test pass on cargo's own status.";
+exit status: 0 done; 1 refused, a wrong answer, or `utils check`'s answer no;
+2 a setting, tool or file is missing or wrong; 64 a bad argument; 70 a build
+or test failed, or a day panicked; 75 the site or network failed for now, or
+the day is not open yet; 128+N stopped by signal N.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -114,7 +115,7 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         "run" => {
-            let day = parse_day(year, args.first())?;
+            let day = existing(parse_day(year, args.first())?)?;
             let mut cargo = Command::new("cargo");
             cargo.args([
                 "run",
@@ -143,7 +144,8 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, Failure> {
             let mut cargo = Command::new("cargo");
             cargo.arg("test");
             if let Some(day) = args.first() {
-                cargo.args(["--package", &parse_day(year, Some(day))?.package()]);
+                let day = existing(parse_day(year, Some(day))?)?;
+                cargo.args(["--package", &day.package()]);
             } else {
                 cargo.arg("--workspace");
             }
@@ -151,7 +153,7 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, Failure> {
             status(cargo)
         }
         "asm" => {
-            let day = parse_day(year, args.first())?;
+            let day = existing(parse_day(year, args.first())?)?;
             if args.len() > 2 {
                 return Err(unexpected(&args[2]));
             }
@@ -193,6 +195,22 @@ fn unexpected(arg: &str) -> Failure {
     Failure::Usage(format!("unexpected {arg}"))
 }
 
+/// The day, once its crate is there to build.
+fn existing(day: Day) -> Result<Day, Failure> {
+    let dir = day.crate_dir();
+    if !dir.join("Cargo.toml").exists() {
+        return Err(Failure::Business(format!(
+            "no crate at {}: run ./aoc start {}",
+            dir.display(),
+            day.day
+        )));
+    }
+    Ok(day)
+}
+
+/// Runs cargo and exits as the scheme says: cargo's 101 (a build or a test
+/// failed, or the day panicked) is 70, a signal N is 128+N, and the day's
+/// own statuses pass through.
 fn status(mut command: Command) -> Result<ExitCode, Failure> {
     command.current_dir(root());
     if let Some(aoc_root) = aoc_root() {
@@ -201,9 +219,26 @@ fn status(mut command: Command) -> Result<ExitCode, Failure> {
     let status = command
         .status()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
-    Ok(ExitCode::from(
-        status.code().unwrap_or(1).clamp(0, 255) as u8
-    ))
+    Ok(ExitCode::from(exit_code(status.code(), signal(&status))))
+}
+
+#[cfg(unix)]
+fn signal(status: &ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(status)
+}
+
+#[cfg(not(unix))]
+fn signal(_: &ExitStatus) -> Option<i32> {
+    None
+}
+
+fn exit_code(code: Option<i32>, signal: Option<i32>) -> u8 {
+    match (code, signal) {
+        (Some(101), _) => 70,
+        (Some(code), _) => code.clamp(0, 255) as u8,
+        (None, Some(n)) => (128 + n).clamp(0, 255) as u8,
+        (None, None) => 70,
+    }
 }
 
 fn take_year(mut args: Vec<String>) -> Result<(u32, Vec<String>), Failure> {
@@ -241,4 +276,60 @@ fn parse_day(year: u32, arg: Option<&String>) -> Result<Day, Failure> {
         return Err(Failure::Business(format!("{year} has days 1 to {last}")));
     }
     Ok(Day { year, day })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    fn kind(result: Result<ExitCode, Failure>) -> u8 {
+        result.err().map(|f| f.code()).unwrap_or(0)
+    }
+
+    #[test]
+    fn bad_arguments_are_usage_failures() {
+        for line in [
+            "",
+            "foo",
+            "--year",
+            "--year 20x6 run 1",
+            "run",
+            "run x",
+            "fetch 1 2",
+            "asm 1 a b",
+            "utils",
+            "utils local",
+            "utils check extra",
+            "utils check --force",
+        ] {
+            assert_eq!(kind(dispatch(args(line))), 64, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_day_outside_the_year_is_refused() {
+        assert_eq!(kind(dispatch(args("run 13 --year 2026"))), 1);
+        assert_eq!(kind(dispatch(args("run 0 --year 2026"))), 1);
+    }
+
+    #[test]
+    fn a_day_with_no_crate_is_refused_before_cargo_runs() {
+        let failure = dispatch(args("run 1 --year 1999")).unwrap_err();
+        assert_eq!(failure.code(), 1);
+        assert!(failure.to_string().contains("./aoc start 1"), "{failure}");
+    }
+
+    #[test]
+    fn child_statuses_map_to_the_scheme() {
+        assert_eq!(exit_code(Some(0), None), 0);
+        assert_eq!(exit_code(Some(1), None), 1);
+        assert_eq!(exit_code(Some(64), None), 64);
+        assert_eq!(exit_code(Some(101), None), 70);
+        assert_eq!(exit_code(None, Some(2)), 130);
+        assert_eq!(exit_code(None, None), 70);
+    }
 }

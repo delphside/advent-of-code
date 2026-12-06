@@ -214,12 +214,13 @@ the functions whose name contains it, such as `./aoc asm 1 part1`. Pipe it to
 ```
 
 It builds in `target/asm`, so the normal build is not rebuilt, with one
-codegen unit and line tables added, which should not change the code. By hand
-that is:
+codegen unit and line tables for every crate added, which should not change
+the code. By hand that is:
 
 ```sh
-cargo rustc --release -p aocYYYY-dayNN --bin aocYYYY-dayNN --target-dir target/asm \
-    -- --emit asm -C codegen-units=1 -C debuginfo=line-tables-only
+CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo rustc --release \
+    -p aocYYYY-dayNN --bin aocYYYY-dayNN --target-dir target/asm \
+    -- --emit asm -C codegen-units=1
 ```
 
 with `-C llvm-args=-x86-asm-syntax=intel` on x86. Lines from the standard

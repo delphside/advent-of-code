@@ -22,8 +22,10 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
         .args(["--bin", &package])
         .arg("--target-dir")
         .arg(&target)
-        .args(["--", "--emit", "asm", "-C", "codegen-units=1"])
-        .args(["-C", "debuginfo=line-tables-only"]);
+        // Line tables for every crate, not just the binary, so code inlined
+        // from the day's library still names its lines.
+        .env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
+        .args(["--", "--emit", "asm", "-C", "codegen-units=1"]);
     if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
         cargo.args(["-C", "llvm-args=-x86-asm-syntax=intel"]);
     }
@@ -33,7 +35,7 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
     if !status.success() {
         return Err(format!("the build of {package} failed"));
     }
-    let listing = newest_listing(&target.join("release/deps"), &package)?;
+    let listing = newest_listing(&target.join("release/deps"), &day.crate_name())?;
     let text = fs::read_to_string(&listing)
         .map_err(|e| format!("cannot read {}: {e}", listing.display()))?;
     if !text.contains(",@function") {
@@ -43,7 +45,7 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
             listing.display()
         ));
     }
-    let own = format!("{}::", package.replace('-', "_"));
+    let own = format!("{}::", day.crate_name());
     let keep = |f: &str| f.contains(&own) && name.is_none_or(|n| f.contains(n));
     let shown = annotate(&text, &keep, &mut SourceFiles::new(root()));
     if shown.is_empty() {
@@ -60,9 +62,9 @@ pub fn show(day: &Day, name: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// The `.s` file rustc wrote last for `package`.
-fn newest_listing(deps: &Path, package: &str) -> Result<PathBuf, String> {
-    let prefix = format!("{}-", package.replace('-', "_"));
+/// The `.s` file rustc wrote last for the crate `name`.
+fn newest_listing(deps: &Path, name: &str) -> Result<PathBuf, String> {
+    let prefix = format!("{name}-");
     fs::read_dir(deps)
         .map_err(|e| format!("cannot read {}: {e}", deps.display()))?
         .filter_map(Result::ok)
@@ -72,7 +74,7 @@ fn newest_listing(deps: &Path, package: &str) -> Result<PathBuf, String> {
         })
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())
-        .ok_or(format!("rustc wrote no assembly for {package}"))
+        .ok_or(format!("rustc wrote no assembly for {name}"))
 }
 
 /// Reads source lines, once per file, for the comments.
@@ -358,9 +360,9 @@ aoc2026_day01::part2  (1 instruction)
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(dir.join("aoc2026_day01-new.s"), "").unwrap();
-        let found = newest_listing(&dir, "aoc2026-day01").unwrap();
+        let found = newest_listing(&dir, "aoc2026_day01").unwrap();
         assert_eq!(found, dir.join("aoc2026_day01-new.s"));
-        assert!(newest_listing(&dir, "aoc2026-day03").is_err());
+        assert!(newest_listing(&dir, "aoc2026_day03").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 

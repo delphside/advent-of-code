@@ -55,6 +55,11 @@ impl Day {
         format!("aoc{}-day{:02}", self.year, self.day)
     }
 
+    /// The package's name as Rust code and file names spell it.
+    pub fn crate_name(&self) -> String {
+        self.package().replace('-', "_")
+    }
+
     pub fn crate_dir(&self) -> PathBuf {
         root().join(self.year.to_string()).join(self.dir_name())
     }

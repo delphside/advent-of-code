@@ -19,5 +19,5 @@ jobs:
       - run: cargo test --workspace
       # The commit recorded for utils/ must be the pin, unless a day is local.
       - run: ./aoc utils check
-      # The assembly listing still builds and finds day 1's part1.
-      - run: ./aoc asm 1 --year 2026 part1 > /dev/null
+      # The assembly listing still builds, and heads day 1's part1 with its lines.
+      - run: ./aoc asm 1 --year 2026 part1 | grep -q '; 2026/day01/src/lib.rs:'

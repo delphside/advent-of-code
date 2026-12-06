@@ -17,6 +17,7 @@ usage: ./aoc <command> [DAY] [options]
                         --part N, --example N, --input [PATH], --runs N
   test [DAY]            run the tests, the input regression included
   utils status          show the utils pin, utils/'s commit and the local days
+  utils check           fail if the commit recorded for utils/ is not the pin
   utils local DAY       build that day alone against the utils/ working copy
   utils pin [--force]   pin the vX.Y.Z tag on utils/'s commit and put every day
                         back on it; --force allows a tag that does not follow the pin
@@ -135,10 +136,11 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
         }
         "utils" => {
             let force = take_flag(&mut args, "--force");
-            let usage = || format!("utils needs status, local DAY or pin [--force]\n{USAGE}");
+            let usage =
+                || format!("utils needs status, check, local DAY or pin [--force]\n{USAGE}");
             let (sub, expected) = match args.first().map(String::as_str) {
                 Some("local") => ("local", 2),
-                Some(sub @ ("status" | "pin")) => (sub, 1),
+                Some(sub @ ("status" | "check" | "pin")) => (sub, 1),
                 _ => return Err(usage()),
             };
             if args.len() > expected {
@@ -149,6 +151,7 @@ fn dispatch(args: Vec<String>) -> Result<ExitCode, String> {
             }
             match sub {
                 "status" => utils::status()?,
+                "check" => utils::check()?,
                 "local" => utils::local(&parse_day(year, args.get(1))?)?,
                 _ => utils::pin(force)?,
             }

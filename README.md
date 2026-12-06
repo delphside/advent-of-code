@@ -114,6 +114,7 @@ git submodule update --init   # once after cloning, and after a pull that moves 
 git -C utils switch main      # the submodule starts on no branch: work on one
 ./aoc utils local 5           # day 5 now builds against utils/, edits included
 ./aoc utils status            # the pin, utils/'s commit, and which days are local
+./aoc utils check             # fails if the commit recorded for utils is not the pin
 ```
 
 `local` changes one line of the day's `Cargo.toml` to
@@ -153,6 +154,12 @@ Where the version's tag is already on another commit, in `utils/` or on
 GitHub, `pin` says how to move it to this commit if it is not the pin, and to
 set the next version if it is: a tag may move while it is being placed, never
 once pinned.
+
+**Keeping them in step.** Unless a day is local, the commit this repository
+records for `utils` must be the pinned one. `./aoc utils check` fails when it
+is not, and CI runs it; `./aoc utils status` shows it too. Out of step after
+moving utils, run `./aoc utils pin`; after a pull that moved the pin, run
+`git submodule update` and `git add utils`.
 
 `Cargo.lock` is not committed: the pin is in `Cargo.toml`.
 

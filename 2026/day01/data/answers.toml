@@ -3,6 +3,7 @@
 # Keys part1 and part2; a value is text or a whole number.
 [example-1]
 part1 = 186276
+part2 = 193050
 
 [input]
 part1 = 108962172

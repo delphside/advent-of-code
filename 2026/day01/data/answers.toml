@@ -1,3 +1,5 @@
 # Expected answers, checked by every run and by `cargo test`.
 # A section per source: [example-1], [example-2], ..., and [input].
 # Keys part1 and part2; a value is text or a whole number.
+[example-1]
+part1 = 186276

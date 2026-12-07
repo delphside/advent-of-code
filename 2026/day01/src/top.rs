@@ -3,26 +3,28 @@ use std::{fmt::Debug, mem, ops::Index};
 #[derive(Debug)]
 pub(crate) struct Top<const N: usize, T> {
     data: [T; N],
-    no_free_slots: Option<usize>,
+    no_free_slots: usize,
 }
 
 impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
     pub(crate) fn new() -> Self {
         Self {
             data: [T::default(); N],
-            no_free_slots: Some(N),
+            no_free_slots: N,
         }
     }
 
     #[inline(always)]
     pub(crate) fn add(&mut self, mut t: T) {
         match self.no_free_slots {
-            Some(n) => {
-                self.data[N - n] = t;
-                let m = n - 1;
-                self.no_free_slots = if m == 0 { self.fill_slots() } else { Some(m) };
+            1.. => {
+                self.data[N - self.no_free_slots] = t;
+                self.no_free_slots = self.no_free_slots.saturating_sub(1);
+                if self.no_free_slots == 0 {
+                    self.fill_slots();
+                }
             }
-            None => {
+            0 => {
                 if t <= self.data[N - 1] {
                     return;
                 };
@@ -39,9 +41,8 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
     }
 
     #[inline(never)]
-    fn fill_slots(&mut self) -> Option<usize> {
+    fn fill_slots(&mut self) {
         self.data.sort_by(|a, b| b.cmp(a));
-        None
     }
 }
 

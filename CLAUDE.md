@@ -21,5 +21,5 @@ stamp are in
 - Every commit subject starts with `AOC:` and a space.
 - Timing stays in Stephen's utils timer, `srm_utils::timer::time`; tooling
   never replaces it.
-- Profiling is not set up: its options, such as `cargo flamegraph` with `perf`
-  in WSL or `samply`, go to Stephen first.
+- Profiling waits on Stephen: its options, such as `cargo flamegraph` with
+  `perf` in WSL or `samply`, go to him first.

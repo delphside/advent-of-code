@@ -1,4 +1,4 @@
-//! Creates a day's crate from the standard layout (README.md, "A day").
+//! Creates a day's crate from the standard layout (README.md, "Solving a day").
 //! Writes nothing over an existing crate.
 
 use std::fs;

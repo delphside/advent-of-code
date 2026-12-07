@@ -23,3 +23,5 @@ stamp are in
   never replaces it.
 - Profiling waits on Stephen: its options, such as `cargo flamegraph` with
   `perf` in WSL or `samply`, go to him first.
+- A session on the web leaves the local session its notes on #8 *Notes for
+  the local session* when no other issue concerns its work.

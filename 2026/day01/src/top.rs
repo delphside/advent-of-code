@@ -13,17 +13,14 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
             no_free_slots: Some(N),
         }
     }
+
+    #[inline(always)]
     pub(crate) fn add(&mut self, mut t: T) {
         match self.no_free_slots {
             Some(n) => {
                 self.data[N - n] = t;
                 let m = n - 1;
-                self.no_free_slots = if m == 0 {
-                    self.data.sort_by(|a, b| b.cmp(a));
-                    None
-                } else {
-                    Some(m)
-                };
+                self.no_free_slots = if m == 0 { self.fill_slots() } else { Some(m) };
             }
             None => {
                 if t <= self.data[N - 1] {
@@ -39,6 +36,12 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
                 }
             }
         }
+    }
+
+    #[inline(never)]
+    fn fill_slots(&mut self) -> Option<usize> {
+        self.data.sort_by(|a, b| b.cmp(a));
+        None
     }
 }
 

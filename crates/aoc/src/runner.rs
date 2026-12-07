@@ -65,7 +65,7 @@ pub fn run(manifest_dir: &str, part1: Part, part2: Part) -> i32 {
                 continue;
             }
             let tag = format!("{} part {number}", source.name);
-            let timed = timer::time(|| part(&text), &tag, options.runs - 1);
+            let timed = timer::time(|| part(&text), &tag, options.runs);
             let answer: &Answer = &timed;
             let verdict = verdict(answer, expected_for(&expected, &source.name, number));
             wrong |= matches!(verdict, Verdict::Wrong(_));

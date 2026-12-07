@@ -69,12 +69,12 @@ that is `Display`.
 in, so a day runs from any directory. `AOC_ROOT` moves the `inputs/` folder to
 another root, and `--input PATH` points at another input file.
 
-**Tests come from `answers.toml`.** `aoc::tests!` writes two: `examples`,
-which checks every example answer, and `input`, which checks the input's
-answers. a plain `cargo test` skips `input`, because a clean clone
-has no input; `./aoc test` includes it. With no input it passes only if
-`answers.toml` has no `[input]` answers yet; otherwise it fails, so a pass
-always means the regression ran.
+**Tests come from `answers.toml`.** `aoc::tests!` writes two: `examples`, which
+checks every example answer, and `input`, which checks the input's answers. A
+plain `cargo test` skips `input`, because a clean clone has no input; `./aoc
+test` includes it. With no input it passes only if `answers.toml` has no
+`[input]` answers yet; otherwise it fails, so a pass always means the regression
+ran.
 
 ## Timing
 
@@ -112,11 +112,10 @@ and the tags show the order of utils releases.
 
 ### Changing utils while coding a day
 
-`utils/` is a git submodule of
-SteveStyle/utils, a working copy inside this repository. While you code a day,
-only that day's solution sees your utils edits; the other days stay on the pin,
-so nothing else can break. (The runner's timer in `crates/aoc` stays on the pin
-too.)
+`utils/` is a git submodule of SteveStyle/utils, a working copy inside this
+repository. While you code a day, only that day's solution sees your utils
+edits; the other days stay on the pin, so nothing else can break. (The runner's
+timer in `crates/aoc` stays on the pin too.)
 
 ```sh
 git submodule update --init   # once after cloning, and after a pull that moves utils
@@ -131,11 +130,11 @@ git -C utils switch main      # the submodule starts on no branch: work on one
 
 ### Pushing a local day
 
-CI builds a local day against the utils commit this
-repository records for `utils/`, not your working copy. So that CI builds what
-you built, commit and push your utils changes inside `utils/` first, then
-commit the day with `utils` (`git add utils`). Pushed without them, CI builds
-the day against older utils and may fail.
+CI builds a local day against the utils commit this repository records for
+`utils/`, not your working copy. So that CI builds what you built, commit and
+push your utils changes inside `utils/` first, then commit the day with `utils`
+(`git add utils`). Pushed without them, CI builds the day against older utils
+and may fail.
 
 ### When the day is done
 
@@ -179,12 +178,11 @@ once pinned.
 
 ### Keeping them in step
 
-Unless a day is local, the commit this repository
-records for `utils` must be the pinned one. `./aoc utils check` fails when it
-is not, and CI runs it; `./aoc utils status` shows it too. Both ask GitHub
-when utils/ lacks the pinned tag. Out of step after moving utils, run
-`./aoc utils pin`. Where the pin is ahead of the recorded commit, check utils/
-out at the pin and record it:
+Unless a day is local, the commit this repository records for `utils` must be
+the pinned one. `./aoc utils check` fails when it is not, and CI runs it; `./aoc
+utils status` shows it too. Both ask GitHub when utils/ lacks the pinned tag.
+Out of step after moving utils, run `./aoc utils pin`. Where the pin is ahead of
+the recorded commit, check utils/ out at the pin and record it:
 
 ```sh
 git -C utils fetch --tags && git -C utils checkout vX.Y.Z   # the pinned tag
@@ -224,12 +222,12 @@ standard input when something is piped in.
 
 `./aoc asm DAY` shows the assembly of the day's own functions as the release
 binary runs them, after link-time optimisation has inlined code from `aoc`,
-utils and the standard library. Each run of instructions is headed by the Rust
-line it came from, inlined lines included, after a heading naming the
-function. A name after the day keeps only the functions whose name contains
-it, such as `./aoc asm 1 part1`. Pipe it to `less` for a long day.
+utils and the standard library. Each function starts with a heading naming it,
+and each run of instructions in it is headed by the Rust line it came from,
+inlined lines included. A name after the day keeps only the functions whose name
+contains it, such as `./aoc asm 1 part1`. Pipe it to `less` for a long day.
 
-An illustration, with a made-up path and line:
+An illustration, with a made-up line number:
 
 ```text
 aoc2026_day01::part1  (N instructions)
@@ -241,8 +239,7 @@ aoc2026_day01::part1  (N instructions)
 ```
 
 It builds in `target/asm`, so the normal build is kept. The build uses one
-codegen unit and adds line tables for every crate, which leaves the generated
-code as it is. By hand that is:
+codegen unit and adds line tables for every crate. By hand that is:
 
 ```sh
 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo rustc --release \
@@ -250,7 +247,7 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo rustc --release \
     -- --emit asm -C codegen-units=1
 ```
 
-On x86, add `-C llvm-args=-x86-asm-syntax=intel` after
-`-C codegen-units=1`. Lines from the standard library show their text where the `rust-src` component is installed
-(`rustup component add rust-src`), and only the file and line otherwise. It
-reads Linux listings only, as on WSL.
+On x86, add `-C llvm-args=-x86-asm-syntax=intel` after `-C codegen-units=1`.
+Lines from the standard library show their text where the `rust-src` component
+is installed (`rustup component add rust-src`), and only the file and line
+otherwise. It reads Linux listings only, as on WSL.

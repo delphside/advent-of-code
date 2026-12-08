@@ -1,4 +1,4 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, hint::assert_unchecked};
 
 use aoc::Answer;
 
@@ -92,6 +92,7 @@ fn solve_part2<const N: usize>(input: &[u8]) -> Answer {
 fn parse_bytes(bytes: &[u8]) -> Value {
     let mut result = 0;
     for b in bytes {
+        unsafe { assert_unchecked(b.is_ascii_digit()) };
         result = 10 * result + (*b - b'0') as Value;
     }
     result

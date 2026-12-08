@@ -19,7 +19,7 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
         match self.no_free_slots {
             1.. => {
                 self.data[N - self.no_free_slots] = t;
-                self.no_free_slots = self.no_free_slots.saturating_sub(1);
+                self.no_free_slots -= 1;
                 if self.no_free_slots == 0 {
                     self.fill_slots();
                 }

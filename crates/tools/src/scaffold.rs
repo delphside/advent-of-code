@@ -43,6 +43,9 @@ edition.workspace = true
 [dependencies]
 aoc.workspace = true
 srm-utils.workspace = true
+
+[lints]
+workspace = true
 "#
     )
 }

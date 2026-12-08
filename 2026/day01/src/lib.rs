@@ -50,7 +50,10 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
 
     let mut i = 0;
     while i < input.len() {
-        let value = parse_bytes(&input[i..i + N]);
+        // SAFETY: the input is an AoC file in the published format, so each
+        // id is N ASCII digits (`./aoc fetch` normalises the line ends);
+        // debug builds check every byte.
+        let value = unsafe { parse_bytes(&input[i..i + N]) };
         arr[value as usize] += 1;
         i += N + 1;
     }
@@ -71,7 +74,10 @@ fn solve_part2<const N: usize>(input: &[u8]) -> Answer {
 
     let mut i = 0;
     while i < input.len() {
-        let value = parse_bytes(&input[i..i + N]);
+        // SAFETY: the input is an AoC file in the published format, so each
+        // id is N ASCII digits (`./aoc fetch` normalises the line ends);
+        // debug builds check every byte.
+        let value = unsafe { parse_bytes(&input[i..i + N]) };
         arr[value as usize] += 1;
         i += N + 1;
     }
@@ -89,10 +95,20 @@ fn solve_part2<const N: usize>(input: &[u8]) -> Answer {
     Answer::from(answer)
 }
 
-fn parse_bytes(bytes: &[u8]) -> Value {
+/// Reads `bytes` as a decimal number.
+///
+/// # Safety
+///
+/// Every byte must be an ASCII digit. The compiler relies on it, for
+/// example to drop the bounds check where the result indexes `arr`, so a
+/// byte that is not a digit is undefined behaviour: the answer may be wrong
+/// or the program may crash, either of them a failure to answer and nothing
+/// worse for a puzzle. Debug builds check it.
+unsafe fn parse_bytes(bytes: &[u8]) -> Value {
     let mut result = 0;
     for b in bytes {
         debug_assert!(b.is_ascii_digit());
+        // SAFETY: the caller promises every byte is an ASCII digit.
         unsafe { assert_unchecked(b.is_ascii_digit()) };
         result = 10 * result + (*b - b'0') as Value;
     }

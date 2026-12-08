@@ -20,7 +20,8 @@ inputs, creates a day's crate, runs it and checks its answers.
 ```
 
 Commit after each part, or more often, straight to `main`. Submit answers on
-the site by hand.
+the site by hand. CI runs clippy with warnings denied, so each `unsafe` block
+needs a `// SAFETY:` comment saying why it is sound.
 
 `--year YEAR`, or `AOC_YEAR`, picks another year; the default is the current
 calendar year (UTC).

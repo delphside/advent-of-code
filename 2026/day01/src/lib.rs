@@ -50,9 +50,9 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
 
     let mut i = 0;
     while i < input.len() {
-        // SAFETY: the input is an AoC file in the published format, so each
-        // id is N ASCII digits (`./aoc fetch` normalises the line ends);
-        // debug builds check every byte.
+        // SAFETY: the input and examples are AoC files in the published
+        // format, each id N ASCII digits with `\n` line ends; debug builds,
+        // such as a plain `cargo test`, check every byte.
         let value = unsafe { parse_bytes(&input[i..i + N]) };
         arr[value as usize] += 1;
         i += N + 1;
@@ -74,9 +74,9 @@ fn solve_part2<const N: usize>(input: &[u8]) -> Answer {
 
     let mut i = 0;
     while i < input.len() {
-        // SAFETY: the input is an AoC file in the published format, so each
-        // id is N ASCII digits (`./aoc fetch` normalises the line ends);
-        // debug builds check every byte.
+        // SAFETY: the input and examples are AoC files in the published
+        // format, each id N ASCII digits with `\n` line ends; debug builds,
+        // such as a plain `cargo test`, check every byte.
         let value = unsafe { parse_bytes(&input[i..i + N]) };
         arr[value as usize] += 1;
         i += N + 1;

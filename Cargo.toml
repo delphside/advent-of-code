@@ -7,6 +7,11 @@ exclude = ["utils"]
 [workspace.package]
 edition = "2024"
 
+# Every crate takes these with `[lints] workspace = true`; CI denies warnings.
+[workspace.lints.clippy]
+# Each `unsafe` block says, in a `// SAFETY:` comment, why it is sound.
+undocumented_unsafe_blocks = "warn"
+
 [workspace.dependencies]
 aoc = { path = "crates/aoc" }
 # The owner's utils crate, pinned to one release. `./aoc utils local DAY` points

@@ -7,3 +7,6 @@ description = "Runs a day's parts, finds its files and checks its answers"
 [dependencies]
 srm-utils.workspace = true
 toml = "0.9"
+
+[lints]
+workspace = true

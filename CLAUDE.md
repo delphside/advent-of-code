@@ -12,9 +12,8 @@ stamp are in
   cookie anywhere in the repository. Each day's `data/`, its examples and
   `answers.toml`, is committed.
 - Claude merges a tooling pull request once CI is green and its review
-  rounds find nothing material, as
-  [1.1 *How a review runs*](https://github.com/delphside/programme/blob/main/docs/1.1-programme-tooling.md#how-a-review-runs)
-  sets out; the profile's *Routes* says what goes by pull request.
+  rounds find nothing material (the rounds:
+  [1.1 *How a review runs*](https://github.com/delphside/programme/blob/main/docs/1.1-programme-tooling.md#how-a-review-runs)).
 - Every commit subject starts with the profile's stamp, `AOC:`, and a space.
 - Timing stays in Stephen's utils timer, `srm_utils::timer::time`; tooling
   never replaces it.

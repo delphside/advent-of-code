@@ -26,10 +26,11 @@ const LANES: usize = 8;
 /// # Panics
 ///
 /// If a line is not `N` ASCII digits followed by `\n` (the last line may
-/// lack its `\n`), or if the input has more lines than a [`Count`] can hold.
+/// lack its `\n`; a blank line anywhere, the last included, is refused), or
+/// if the input has more lines than a [`Count`] can hold.
 pub(crate) fn count<const N: usize>(input: &[u8]) -> [Count; SLOTS] {
     assert!(
-        input.len() / (N + 1) < Count::MAX as usize,
+        (input.len() + 1) / (N + 1) <= Count::MAX as usize,
         "too many lines for a {}-bit count",
         Count::BITS
     );
@@ -109,8 +110,9 @@ fn count_records_avx2<'a>(input: &'a [u8], counts: &mut [Count; SLOTS]) -> &'a [
 /// without AVX2, such as the one CI builds for.
 ///
 /// Each record `ddd\n` is read as one little-endian `u32`. XOR with
-/// `0x0a30_3030` turns the digits into 0 to 9 and the newline into 0, with no
-/// carry between bytes, so one mask test per record checks all four bytes.
+/// `0x0a30_3030` turns the digits into 0 to 9 and the newline into 0. The
+/// check below adds at most 6 to a nibble of at most 15, so nothing carries
+/// from one byte into the next, and one mask test checks all four bytes.
 fn count_records<'a>(input: &'a [u8], counts: &mut [Count; SLOTS]) -> &'a [u8] {
     let (records, rest) = input.as_chunks::<4>();
     let mut bad = 0u32;
@@ -129,6 +131,8 @@ fn count_records<'a>(input: &'a [u8], counts: &mut [Count; SLOTS]) -> &'a [u8] {
 /// Counts `N`-digit lines one by one into `counts`: the example, and the
 /// lines after the input's last whole record or block.
 fn count_lines<const N: usize>(input: &[u8], counts: &mut [Count; SLOTS]) {
+    // A lone newline left after the last record is a blank last line.
+    assert!(input != b"\n", "a line is not {N} digits");
     let input = input.strip_suffix(b"\n").unwrap_or(input);
     if input.is_empty() {
         return;
@@ -178,8 +182,11 @@ mod tests {
     fn every_path_counts_the_same() {
         for final_newline in [true, false] {
             let input = list(final_newline);
-            let expected = by_lines(&input);
-            assert_eq!(expected.iter().map(|&n| usize::from(n)).sum::<usize>(), 1001);
+            let mut expected = [0; SLOTS];
+            for i in 0..1001 {
+                expected[100 + (i * 7) % 900] += 1;
+            }
+            assert_eq!(by_lines(&input), expected);
             assert_eq!(by_records(&input), expected);
             assert_eq!(count::<3>(&input), expected);
         }
@@ -192,12 +199,26 @@ mod tests {
     }
 
     /// Bad bytes at the start (in a block), near the end (in the tail), and
-    /// in a newline's place.
+    /// in a newline's place; `:` is one past `9`, so only the low-nibble
+    /// check catches it. Then a trailing blank line, after a whole number
+    /// of blocks and after a part block.
     fn bad_inputs() -> Vec<Vec<u8>> {
         let mut bad = Vec::new();
-        for (at, byte) in [(1, b'a'), (4 * 1000 + 2, b'/'), (4 * 10 + 3, b'7')] {
+        for (at, byte) in [
+            (1, b'a'),
+            (5, b':'),
+            (4 * 1000 + 1, b':'),
+            (4 * 1000 + 2, b'/'),
+            (4 * 10 + 3, b'7'),
+        ] {
             let mut input = list(true);
             input[at] = byte;
+            bad.push(input);
+        }
+        for lines in [1000, 1001] {
+            let mut input = list(true);
+            input.truncate(4 * lines);
+            input.push(b'\n');
             bad.push(input);
         }
         bad

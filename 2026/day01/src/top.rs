@@ -76,6 +76,10 @@ pub(crate) struct TopBH<const N: usize, T> {
 impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> for TopBH<N, T> {
     #[inline(always)]
     fn add(&mut self, t: T) {
+        // SAFETY: `bh` is private to `TopBH`, and only `add` grows it. `add`
+        // pushes only when the length is not N, so with the length at most N
+        // before a push it is at most N after; `new` starts it empty and
+        // `drain` only pops.
         unsafe {
             assert_unchecked(self.bh.len() <= N);
         }

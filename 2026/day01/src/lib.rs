@@ -59,7 +59,7 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
     }
 
     let mut top = <dyn Top<3, Counter<Value, Count>>>::new();
-    for (value, count) in arr.iter().copied().enumerate() {
+    for (value, count) in arr.iter().copied().enumerate().filter(|(_, b)| *b > 0) {
         let value = value as Value;
         top.add(Counter::new(value, count));
     }

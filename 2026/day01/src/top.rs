@@ -1,4 +1,4 @@
-use std::{collections::BinaryHeap, fmt::Debug, mem};
+use std::{cmp::Reverse, collections::BinaryHeap, fmt::Debug, mem};
 
 pub(crate) trait Top<const N: usize, T> {
     fn add(&mut self, t: T);
@@ -70,18 +70,28 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> TopArr<N, T> {
 
 #[derive(Debug)]
 pub(crate) struct TopBH<const N: usize, T> {
-    bh: BinaryHeap<T>,
+    bh: BinaryHeap<Reverse<T>>,
 }
 
 impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> for TopBH<N, T> {
     #[inline(always)]
     fn add(&mut self, t: T) {
-        self.bh.push(t);
+        match N - self.bh.len() {
+            0 => {
+                let mut guard = self.bh.peek_mut().expect("bh is not empty here");
+                let Reverse(old) = *guard;
+                if t > old {
+                    *guard = Reverse(t);
+                }
+            }
+            _ => self.bh.push(Reverse(t)),
+        }
     }
 
     fn drain(&mut self) -> [T; N] {
         *(0..N)
             .map(|_| self.bh.pop().expect("bh has N items"))
+            .map(|Reverse(t)| t)
             // .copied()
             .collect::<Vec<T>>()
             .as_array()

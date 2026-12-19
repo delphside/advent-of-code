@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::BinaryHeap, fmt::Debug, mem};
+use std::{cmp::Reverse, collections::BinaryHeap, fmt::Debug, hint::assert_unchecked, mem};
 
 pub(crate) trait Top<const N: usize, T> {
     fn add(&mut self, t: T);
@@ -76,6 +76,9 @@ pub(crate) struct TopBH<const N: usize, T> {
 impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> for TopBH<N, T> {
     #[inline(always)]
     fn add(&mut self, t: T) {
+        unsafe {
+            assert_unchecked(self.bh.len() <= N);
+        }
         match N - self.bh.len() {
             0 => {
                 let mut guard = self.bh.peek_mut().expect("bh is not empty here");

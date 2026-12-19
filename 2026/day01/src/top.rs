@@ -21,7 +21,7 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
                 self.data[N - self.no_free_slots] = t;
                 self.no_free_slots -= 1;
                 if self.no_free_slots == 0 {
-                    self.fill_slots();
+                    self.on_slots_full();
                 }
             }
             0 => {
@@ -41,15 +41,13 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
     }
 
     #[inline(never)]
-    fn fill_slots(&mut self) {
+    fn on_slots_full(&mut self) {
         self.data.sort_by(|a, b| b.cmp(a));
     }
-}
 
-impl<const N: usize, T> Index<usize> for Top<N, T> {
-    type Output = T;
-
-    fn index(&self, index: usize) -> &Self::Output {
-        &self.data[index]
+    pub(crate) fn drain(&mut self) -> [T; N] {
+        let result = self.data;
+        self.no_free_slots = N;
+        result
     }
 }

@@ -58,7 +58,7 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
         i += N + 1;
     }
 
-    let mut top = Top::<3, Counter<Value, Count>>::new();
+    let mut top = <dyn Top<3, Counter<Value, Count>>>::new();
     for (value, count) in arr.iter().copied().enumerate() {
         let value = value as Value;
         top.add(Counter::new(value, count));
@@ -83,7 +83,7 @@ fn solve_part2<const N: usize>(input: &[u8]) -> Answer {
         i += N + 1;
     }
 
-    let mut top = Top::<3, Reverse<Counter<Value, Count>>>::new();
+    let mut top = <dyn Top<3, Reverse<Counter<Value, Count>>>>::new();
     for (value, count) in arr.iter().copied().enumerate().filter(|(_, b)| *b > 0) {
         let value = value as Value;
         top.add(Reverse(Counter::new(value, count)));

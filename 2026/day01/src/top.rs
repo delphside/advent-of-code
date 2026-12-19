@@ -1,21 +1,28 @@
 use std::{fmt::Debug, mem};
 
+pub(crate) trait Top<const N: usize, T> {
+    fn add(&mut self, t: T);
+    fn drain(&mut self) -> [T; N];
+}
+
+impl<const N: usize, T: Ord + Copy + Default + Debug + 'static> dyn Top<N, T> {
+    pub(crate) fn new() -> Box<dyn Top<N, T>> {
+        match N {
+            // 0..2 => TopArr::<N>::new(),
+            _ => Box::new(TopArr::<N, T>::new()),
+        }
+    }
+}
+
 #[derive(Debug)]
-pub(crate) struct Top<const N: usize, T> {
+pub(crate) struct TopArr<const N: usize, T> {
     data: [T; N],
     no_free_slots: usize,
 }
 
-impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
-    pub(crate) fn new() -> Self {
-        Self {
-            data: [T::default(); N],
-            no_free_slots: N,
-        }
-    }
-
+impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> for TopArr<N, T> {
     #[inline(always)]
-    pub(crate) fn add(&mut self, mut t: T) {
+    fn add(&mut self, mut t: T) {
         match self.no_free_slots {
             1.. => {
                 self.data[N - self.no_free_slots] = t;
@@ -40,14 +47,23 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> {
         }
     }
 
-    #[inline(never)]
-    fn on_slots_full(&mut self) {
-        self.data.sort_by(|a, b| b.cmp(a));
-    }
-
-    pub(crate) fn drain(&mut self) -> [T; N] {
+    fn drain(&mut self) -> [T; N] {
         let result = self.data;
         self.no_free_slots = N;
         result
+    }
+}
+
+impl<const N: usize, T: Ord + Copy + Default + Debug> TopArr<N, T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            data: [T::default(); N],
+            no_free_slots: N,
+        }
+    }
+
+    #[inline(never)]
+    fn on_slots_full(&mut self) {
+        self.data.sort_by(|a, b| b.cmp(a));
     }
 }

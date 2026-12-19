@@ -71,10 +71,9 @@ pub(crate) fn count<const N: usize>(input: &[u8]) -> [Count; SLOTS] {
 #[target_feature(enable = "avx2")]
 fn count_records_avx2<'a>(input: &'a [u8], counts: &mut [Count; SLOTS]) -> &'a [u8] {
     use std::arch::x86_64::{
-        __m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_madd_epi16,
-        _mm256_maddubs_epi16, _mm256_max_epu8, _mm256_or_si256, _mm256_set1_epi16,
-        _mm256_set1_epi32, _mm256_setzero_si256, _mm256_storeu_si256, _mm256_testz_si256,
-        _mm256_xor_si256,
+        __m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_madd_epi16, _mm256_maddubs_epi16,
+        _mm256_max_epu8, _mm256_or_si256, _mm256_set1_epi16, _mm256_set1_epi32,
+        _mm256_setzero_si256, _mm256_storeu_si256, _mm256_testz_si256, _mm256_xor_si256,
     };
 
     let (blocks, rest) = input.as_chunks::<{ 4 * LANES }>();
@@ -195,7 +194,10 @@ mod tests {
     #[test]
     fn two_digit_ids_are_read_line_by_line() {
         let counts = count::<2>(b"57\n57\n43");
-        assert_eq!((counts[57], counts[43], counts.iter().sum::<Count>()), (2, 1, 3));
+        assert_eq!(
+            (counts[57], counts[43], counts.iter().sum::<Count>()),
+            (2, 1, 3)
+        );
     }
 
     /// Bad bytes at the start (in a block), near the end (in the tail), and

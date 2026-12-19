@@ -1,4 +1,4 @@
-use std::{fmt::Debug, mem, ops::Index};
+use std::{fmt::Debug, mem};
 
 #[derive(Debug)]
 pub(crate) struct Top<const N: usize, T> {

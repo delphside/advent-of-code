@@ -63,13 +63,10 @@ fn solve_part1<const N: usize>(input: &[u8]) -> Answer {
         let value = value as Value;
         top.add(Counter::new(value, count));
     }
-    // let [k0, k1, k2] = top.drain();
-    // let answer = k0.item as u32 * k1.item as u32 * k2.item as u32;
     let answer: u32 = top
         .drain()
         .iter()
-        .copied()
-        .map(|Counter { item, .. }| item as u32)
+        .map(|Counter { item, .. }| *item as u32)
         .product();
     Answer::from(answer)
 }
@@ -97,8 +94,7 @@ fn solve_part2<const N: usize>(input: &[u8]) -> Answer {
     let answer: u32 = top
         .drain()
         .iter()
-        .copied()
-        .map(|Reverse(Counter { item, .. })| item as u32)
+        .map(|Reverse(Counter { item, .. })| *item as u32)
         .product();
     Answer::from(answer)
 }

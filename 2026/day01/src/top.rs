@@ -96,13 +96,7 @@ impl<const N: usize, T: Ord + Copy + Default + Debug> Top<N, T> for TopBH<N, T> 
     }
 
     fn drain(&mut self) -> [T; N] {
-        *(0..N)
-            .map(|_| self.bh.pop().expect("bh has N items"))
-            .map(|Reverse(t)| t)
-            // .copied()
-            .collect::<Vec<T>>()
-            .as_array()
-            .expect("bh contains at least N elements")
+        std::array::from_fn(|_| self.bh.pop().expect("bh has N items").0)
     }
 }
 
